@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 首页：安装包不完整时的兜底提示 -->
+    <string name="home_identity_title">安装包不完整，连不了手机</string>
+    <string name="home_identity_missing">安装包里缺少 openhc-identity.json：请安装正式发布的安装包；自己从源码构建的，见 README「构建」。</string>
+    <string name="home_identity_invalid">安装包里的 openhc-identity.json 不能用（%1$s），请重新安装。</string>
+
+    <!-- 设置页：配对身份的备份与恢复 -->
+    <string name="identity_backup_export">导出配对身份</string>
+    <string name="identity_backup_export_summary">把车机的配对身份另存一份到 /sdcard/OpenHC/openhc-identity-backup.json，换车机或重装后可以导回来，不用重新配对。备份文件里有配对密钥，别发给别人。</string>
+    <string name="identity_backup_import">导入配对身份</string>
+    <string name="identity_backup_import_summary">从 /sdcard/OpenHC/openhc-identity-backup.json 读回身份，校验通过后覆盖安装包里的那份，下次连接生效。</string>
+    <string name="identity_backup_exported">已导出到 %1$s。这个文件里有配对密钥，别发给别人。</string>
+    <string name="identity_backup_imported">已导入，下次连接生效。</string>
+    <string name="identity_backup_none">现在没有可导出的配对身份（安装包里没有身份文件）。</string>
+    <string name="identity_backup_missing">找不到备份文件：%1$s。先点「导出配对身份」生成一份。</string>
+    <string name="identity_backup_invalid">备份文件不能用（%1$s），没有导入。</string>
+    <string name="identity_backup_failed">操作失败：%1$s</string>
+</resources>

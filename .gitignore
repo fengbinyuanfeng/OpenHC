@@ -1,0 +1,49 @@
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+local.properties
+# 本机镜像初始化脚本（只在本机用，不进仓库）
+local-mirrors.init.gradle.kts
+
+# 原生构建产物
+.cxx/
+.externalNativeBuild/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+*.log
+# 本机工作记录（个人日志，不进仓库）
+.workbuddy/
+
+# 签名密钥、私有资料：不进仓库
+.private/
+*.jks
+*.keystore
+*.pk8
+*.p12
+*.pem
+*.key
+release-signing.properties
+
+# 安装包与抓包、日志原始数据
+*.apk
+*.aab
+*.pcap
+*.pcapng
+captures/
+
+# 连接参数不进仓库：构建时从本机目录注入（见 app/build.gradle.kts）
+/app/src/main/assets/openhc-identity.json
+openhc-identity.json
+openhc-identity-*.json
+*.hprof
+
+# 本地并行开发用的 worktree（main 分支在这里检出一份）
+.worktrees/

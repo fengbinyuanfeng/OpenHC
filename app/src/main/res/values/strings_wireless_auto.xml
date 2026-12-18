@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 只用数据线连接 -->
+    <string name="wireless_notice_wired_only">「只用数据线连接」开着，无线已关闭。要用无线，先在「设置」里关掉它。</string>
+    <string name="wireless_action_open_settings">去设置</string>
+
+    <!-- 自动回连没在等的原因（无线页空闲时显示） -->
+    <string name="wireless_auto_hold_wired_only">「只用数据线连接」开着：不自动连手机。</string>
+    <string name="wireless_auto_hold_paused">无线自动回连暂停了（点过停止）。点「开始无线连接」恢复。</string>
+    <string name="wireless_auto_hold_wired">有线连接在进行，结束后自动恢复自动连接手机。</string>
+    <string name="wireless_auto_hold_hotspot_unsupported">这台车机的系统没有可用的开热点接口，用不了无线连接（插线照常可用）。</string>
+    <string name="wireless_auto_hold_identity">安装包不完整，自动回连没在等。</string>
+    <string name="wireless_auto_hold_bt_off">车机安卓系统里的蓝牙关着，所以没在等手机回连。这只影响无线连接，数据线连接不受影响。如果你的手机已经在车机上放歌，说明车机的蓝牙由另一个模块管理，这里的蓝牙可能打不开，不必反复尝试，直接用数据线连接。</string>
+    <string name="wireless_auto_hold_bt_unsupported">车机的安卓系统里没有蓝牙，本应用用不了无线连接和自动连接手机（手机连车机放歌不受影响）。请用数据线连接。</string>
+    <string name="wireless_auto_hold_permissions">无线自动回连缺权限（附近的设备）。点「开始无线连接」授权。</string>
+    <string name="wireless_auto_hold_address">读不到车机蓝牙地址，不能自动连接手机。请在「设置」里填写。</string>
+    <string name="wireless_auto_hold_foreground">应用在后台时系统不让开始连接，回到本应用时再连。</string>
+    <string name="wireless_auto_hold_failed">这次没能开始连接（原因见日志）。</string>
+    <string name="wireless_auto_hold_ready">手机蓝牙连上车机、或打开 OpenHC 时，会自动连用无线连成功过的手机。</string>
+    <string name="wireless_auto_hold_no_known">还没有用无线连成功过的手机：点「开始无线连接」扫码连一次，以后上车就会自动连上。</string>
+    <string name="wireless_auto_hold_overlay">自动连接手机还差悬浮窗权限：没有它，手机蓝牙连上时打不开 OpenHC，也开不了热点。请在「设置」的「启动」里打开。</string>
+    <string name="wireless_auto_hold_ui_not_shown">手机蓝牙连上了，但没能自动打开 OpenHC（多半缺悬浮窗权限，或被车机系统拦了），这次没有连。</string>
+
+    <!-- 设置页 -->
+    <string name="settings_wireless_wired_only">只用数据线连接（默认关）</string>
+    <string name="settings_wireless_wired_only_hint">关掉无线投屏，只能插线用：车机不自动连接手机、不开热点，不影响车机连 WiFi 上网。已经连上的无线投屏照常用到断开为止。</string>
+    <string name="settings_wireless_wired_only_note">「只用数据线连接」开着时，「自动连接手机」不起作用。</string>
+    <string name="settings_wireless_quick_connect">首页显示「快速回连」（默认开）</string>
+    <string name="settings_wireless_quick_connect_hint">开着时首页在「开始连接」左边多一个「快速回连」，一点就拨上次连成功的那台手机，不用扫码。有的车机（手机蓝牙连上的通知被系统拦掉）拨不通，那就关掉，用「开始连接」扫码连。改完立即生效。</string>
+
+    <!-- 自动连接手机：两种模式（设置页两张卡片） -->
+    <string name="settings_auto_mode">自动连接手机</string>
+    <string name="settings_auto_mode_hint">应用启动、回到前台时按这里选的模式自动连手机，不用扫码。新手机先点「开始连接」扫码连一次。改完立即生效。</string>
+    <string name="settings_auto_mode_client">车机客户端模式</string>
+    <string name="settings_auto_mode_client_text">车机主动去连上次那台手机，不用扫码（默认）。</string>
+    <string name="settings_auto_mode_client_note">应用启动、回到前台，或者手机蓝牙连上车机时，车机主动去拨用无线连成功过的手机（和首页「快速回连」同一个动作）。第一次连要逐个试蓝牙通道，会慢十几秒；连成功一次后记住通道号，之后秒连。</string>
+    <string name="settings_auto_mode_off">关闭</string>
+    <string name="settings_auto_mode_off_text">不自动连，每次都要手动点「开始连接」或「快速回连」。</string>
+</resources>

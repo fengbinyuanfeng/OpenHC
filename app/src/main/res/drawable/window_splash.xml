@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    启动窗口背景：进程刚起来、首页还没画出来之前，系统先显示这张图。
+    以前这里是纯黑，冷启动慢（安卓 4.2 上先装 MultiDex、再逐个校验类）时看着像死了；
+    换成深色底 + 居中应用图标，一眼能看出是在启动。
+    用 <bitmap>（安卓 4.1 起就有）而不是 layer-list 的 android:gravity（安卓 6.0 起才认），老车机上图标才居中。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/window_splash_background" />
+        </shape>
+    </item>
+    <item>
+        <bitmap
+            android:gravity="center"
+            android:src="@drawable/splash_icon" />
+    </item>
+</layer-list>
