@@ -2,7 +2,7 @@
 
 **开源的 HiCar 车机端。** 装在安卓车机上，华为手机用数据线或无线投屏到车机屏幕。
 
-[下载安装包](https://github.com/GGBondLab/OpenHC/releases/latest) · [更新记录](CHANGELOG.md) · [报告问题](https://github.com/GGBondLab/OpenHC/issues) · [从源码构建](#构建)
+[下载安装包](https://github.com/fengbinyuanfeng/OpenHC/releases/latest) · [更新记录](CHANGELOG.md) · [报告问题](https://github.com/GGBondLab/OpenHC/issues) · [从源码构建](#构建)
 
 > **只在比亚迪车机上开发和调试。** 作者只有一台比亚迪车机和一部纯血鸿蒙的华为手机，所有功能只在这套组合上测试过。
 > 其他品牌的车机，或非纯血鸿蒙的手机上出的问题，作者没有设备，无法复现和修复；欢迎有能力的朋友自己调试，提交修复。
@@ -54,7 +54,7 @@
 
 ## 使用
 
-1. 车机安装 OpenHC（[下载](https://github.com/GGBondLab/OpenHC/releases/latest)）。装过自己编译的调试包的，先卸载再装，签名不同不能覆盖。
+1. 车机安装 OpenHC（[下载](https://github.com/fengbinyuanfeng/OpenHC/releases/latest)）。装过自己编译的调试包的，先卸载再装，签名不同不能覆盖。
 2. **有线**：首页点「开始」，手机插车机 USB 口，在手机上点「连接」，第一次输入车机显示的连接码。
 3. **无线**：首页「无线连接」点「开始」，手机扫车机上的二维码。连成功过一次以后，上车手机蓝牙连上车机，OpenHC 就会自己连上手机（设置 → 启动 →「自动连接手机」，默认开）。
 
