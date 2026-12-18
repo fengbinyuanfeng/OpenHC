@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.audio.MicPermission
 import io.github.gcbond.openhc.connection.ConnectionController
 import io.github.gcbond.openhc.connection.DeviceInfo
@@ -179,7 +180,11 @@ class MainActivity : Activity() {
 
         if (savedInstanceState == null) handleLaunch(intent)
         observe()
-        registerReceiver(relayPausedReceiver, android.content.IntentFilter(io.github.gcbond.openhc.relay.RelayClientActivity.ACTION_RELAY_PAUSED))
+        ContextCompat.registerReceiver(
+            this, relayPausedReceiver,
+            android.content.IntentFilter(io.github.gcbond.openhc.relay.RelayClientActivity.ACTION_RELAY_PAUSED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         registerReceiver(usbStateReceiver, android.content.IntentFilter("android.hardware.usb.action.USB_STATE"))
         logStartupTiming()
         maybeHintSoundOff()

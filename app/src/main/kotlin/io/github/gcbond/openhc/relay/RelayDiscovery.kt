@@ -95,34 +95,37 @@ object RelayDiscovery {
 
     /** 探测单个 IP 是否为有效接收设备。 */
     fun probe(ip: String, timeoutMs: Int = 250): ReceiverInfo? {
+        // 不用 use {}：安卓 4.1～4.3 的 Socket 还没实现 Closeable，use 会在运行期 ClassCastException。
+        val s = Socket()
         return try {
-            Socket().use { s ->
-                s.connect(InetSocketAddress(ip, PORT), timeoutMs)
-                s.soTimeout = timeoutMs
-                val out = DataOutputStream(s.getOutputStream())
-                out.writeByte(CMD_PING)
-                out.flush()
-                readInfo(DataInputStream(s.getInputStream()), ip)
-            }
+            s.connect(InetSocketAddress(ip, PORT), timeoutMs)
+            s.soTimeout = timeoutMs
+            val out = DataOutputStream(s.getOutputStream())
+            out.writeByte(CMD_PING)
+            out.flush()
+            readInfo(DataInputStream(s.getInputStream()), ip)
         } catch (_: Exception) {
             null
+        } finally {
+            try { s.close() } catch (_: Exception) {}
         }
     }
 
     /** 通知指定接收设备连到我（中转）的 IP。 */
     fun requestConnect(receiverIp: String, relayIp: String, timeoutMs: Int = 400): Boolean {
+        val s = Socket()
         return try {
-            Socket().use { s ->
-                s.connect(InetSocketAddress(receiverIp, PORT), timeoutMs)
-                s.soTimeout = timeoutMs
-                val out = DataOutputStream(s.getOutputStream())
-                out.writeByte(CMD_CONNECT)
-                out.writeUTF(relayIp)
-                out.flush()
-                true
-            }
+            s.connect(InetSocketAddress(receiverIp, PORT), timeoutMs)
+            s.soTimeout = timeoutMs
+            val out = DataOutputStream(s.getOutputStream())
+            out.writeByte(CMD_CONNECT)
+            out.writeUTF(relayIp)
+            out.flush()
+            true
         } catch (_: Exception) {
             false
+        } finally {
+            try { s.close() } catch (_: Exception) {}
         }
     }
 

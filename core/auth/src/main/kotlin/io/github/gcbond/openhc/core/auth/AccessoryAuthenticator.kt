@@ -184,7 +184,11 @@ enum class StsComposition(val label: String) {
         }
 
     companion object {
-        /** 编号转拼法；越界时按个数取模，保证总能落到一种。 */
-        fun fromCode(code: Int): StsComposition = values()[Math.floorMod(code, values().size)]
+        /** 编号转拼法；越界时按个数取模，保证总能落到一种。不用 Math.floorMod：安卓 7.0 以前没有。 */
+        fun fromCode(code: Int): StsComposition {
+            val all = values()
+            val r = code % all.size
+            return all[if (r < 0) r + all.size else r]
+        }
     }
 }

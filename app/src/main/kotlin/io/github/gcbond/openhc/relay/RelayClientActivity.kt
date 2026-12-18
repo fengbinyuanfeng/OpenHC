@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.relay
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
@@ -20,6 +21,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import io.github.gcbond.openhc.core.hisight.HiSightInput
 import io.github.gcbond.openhc.platform.media.AudioPlayer
 import io.github.gcbond.openhc.platform.media.AudioTuning
@@ -108,10 +110,10 @@ class RelayClientActivity : Activity() {
         })
         root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
-        registerReceiver(stopReceiver, IntentFilter().apply {
+        ContextCompat.registerReceiver(this, stopReceiver, IntentFilter().apply {
             addAction(ACTION_RELAY_STOPPED)
             addAction(ACTION_RELAY_HOME)
-        })
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
 
         decoder = VideoDecoder(object : VideoDecoder.Listener {
             override fun onVideoSizeChanged(width: Int, height: Int) {
@@ -272,6 +274,7 @@ class RelayClientActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
+    @SuppressLint("GestureBackNavigation")
     override fun onBackPressed() {
         // 画面中 → 显示控制层（不退出）；控制层/等待中 → 停止并回到接收等待页。
         if (showingFrame) { userWantsControl = true; showControl() } else stopAndExit()

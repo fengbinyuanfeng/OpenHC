@@ -46,6 +46,8 @@ object RfcommListeners {
     )
 
     /** 带服务记录的开法，手机能按 UUID 找到我们。返回第一个开成的；都失败时 socket 为 null。 */
+    // 安卓 12 起需要「附近的设备」权限，调用方在开始连接前已经申请过。
+    @SuppressLint("MissingPermission")
     fun openWithServiceRecord(
         adapter: BluetoothAdapter,
         serviceName: String,
@@ -213,6 +215,8 @@ object RfcommListeners {
      * 只用来判断这台车机给不给本应用开 RFCOMM 服务端；试出来的监听立刻关掉。
      * 这里每种开法只试一次（不等重试），自检要快；真正连接时走 [openWithServiceRecord] 的 10 轮重试。
      */
+    // 同 openWithServiceRecord：安卓 12 起需要「附近的设备」权限，自检入口在设置页，调用方已申请。
+    @SuppressLint("MissingPermission")
     fun selfTest(context: android.content.Context): String {
         val adapter = BluetoothStatus.adapter(context) ?: return "这台车机没有蓝牙适配器。"
         val state = BluetoothStatus.state(adapter)

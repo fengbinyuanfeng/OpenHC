@@ -73,6 +73,7 @@ internal class IconView(context: Context) : View(context) {
         layoutParams = android.view.ViewGroup.LayoutParams(sizePx, sizePx)
     }
 
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun onDraw(canvas: Canvas) {
         val data = pathData
         if (data.isEmpty()) return

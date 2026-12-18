@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.platform.bluetooth
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.os.SystemClock
 
@@ -25,6 +26,8 @@ object BluetoothPower {
      * 没有适配器、系统拒绝（SecurityException）、安卓 13 起 enable 无效，都返回 false。
      */
     @Suppress("DEPRECATION")
+    // 安卓 12 起需要「附近的设备」权限，调用方在开始连接前已经申请过；这里也兜了 SecurityException。
+    @SuppressLint("MissingPermission")
     fun enableAndWait(adapter: BluetoothAdapter?, timeoutMs: Long = DEFAULT_TIMEOUT_MS): Boolean {
         if (adapter == null) return false
         if (isEnabled(adapter)) return true

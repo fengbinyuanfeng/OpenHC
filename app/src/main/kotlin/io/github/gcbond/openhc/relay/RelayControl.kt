@@ -167,7 +167,9 @@ class RelayControlClient(
     private fun loop() {
         while (running) {
             try {
-                Socket(host, RelayControlConst.PORT).use { s ->
+                // 不用 use {}：安卓 4.1～4.3 的 Socket 还没实现 Closeable，use 会在运行期 ClassCastException。
+                val s = Socket(host, RelayControlConst.PORT)
+                try {
                     val o = s.getOutputStream()
                     out = o
                     val input = DataInputStream(s.getInputStream().buffered())
@@ -186,6 +188,8 @@ class RelayControlClient(
                         }
                         Thread.sleep(1000)
                     }
+                } finally {
+                    try { s.close() } catch (_: Exception) {}
                 }
             } catch (e: Exception) {
                 if (running) log("控制通道异常，2 秒后重连：${e.message}")

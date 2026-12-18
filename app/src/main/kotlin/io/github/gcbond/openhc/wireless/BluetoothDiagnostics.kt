@@ -1,5 +1,6 @@
 package io.github.gcbond.openhc.wireless
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.pm.PackageManager
@@ -46,6 +47,8 @@ object BluetoothDiagnostics {
     )
 
     /** 跑完整套诊断，返回给界面显示的行；同时逐行写进诊断日志。 */
+    // 安卓 12 起读蓝牙名称/地址要「附近的设备」权限；这里每处调用都自己兜了异常，读不到就如实写进结果。
+    @SuppressLint("MissingPermission")
     fun run(context: Context): List<String> {
         val lines = ArrayList<String>()
         fun line(text: String) {
@@ -289,6 +292,7 @@ object BluetoothDiagnostics {
      * 蓝牙关着也照读：属性、地址文件、系统设置这几类来源不依赖蓝牙服务（这台比亚迪车机的安卓蓝牙永远打不开，
      * 靠的就是它们）；只有公开接口的 `address` 在安卓 6 以前蓝牙关着时读不到，所以那时不读那一项。
      */
+    @SuppressLint("MissingPermission")
     private fun collectCandidates(
         context: Context,
         adapter: BluetoothAdapter,
@@ -341,7 +345,13 @@ object BluetoothDiagnostics {
             return "读取出错：${e.message}"
         } ?: return "读不到"
         if (devices.isEmpty()) return "没有已配对的手机"
-        val names = devices.take(10).joinToString("、") { "${it.name ?: "（无名）"} ${it.address}" }
+        val names = devices.take(10).joinToString("、") { device ->
+            try {
+                "${device.name ?: "（无名）"} ${device.address}"
+            } catch (e: SecurityException) {
+                "（没有权限）"
+            }
+        }
         return if (devices.size > 10) "$names…共 ${devices.size} 台" else names
     }
 

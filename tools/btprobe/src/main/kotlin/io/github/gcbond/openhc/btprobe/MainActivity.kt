@@ -101,7 +101,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun copyResults() {
-        val clipboard = getSystemService(ClipboardManager::class.java)
+        // 按名字取：getSystemService(Class) 要 API 23，minSdk 是 21。
+        val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? ClipboardManager
         if (clipboard == null) {
             toast("拿不到剪贴板")
             return
