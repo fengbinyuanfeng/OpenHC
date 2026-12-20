@@ -333,9 +333,9 @@ class VideoDecoder @JvmOverloads constructor(
     var lastStats: VideoStats? = null
         private set
 
-    // 解码线程提到显示优先级：4.x 上解码线程同时管补送输入、按节拍送显和卡死检查，
+    // 解码线程提到画面级（紧急）优先级：4.x 上解码线程同时管补送输入、按节拍送显和卡死检查，
     // 和界面、协议线程同优先级时容易被挤晚，表现为掉帧、节奏抖；音频线程（-16）仍然在上面。
-    private val thread = HandlerThread("OpenHC-VideoDecoder", Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
+    private val thread = HandlerThread("OpenHC-VideoDecoder", Process.THREAD_PRIORITY_URGENT_DISPLAY).also { it.start() }
     private val handler = Handler(thread.looper)
     /** 异步模式的回调对象。`MediaCodec.Callback` 是 API 21 才有，安卓 4.1～4.4 上不建（走同步轮询）。 */
     private val codecCallback: CodecCallback? by lazy {

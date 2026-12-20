@@ -1025,7 +1025,11 @@ class WirelessController(
         val runner: SocketRunner = SocketRunner(
             bridge,
             { event -> onProtocolEvent(this, event) },
-            SocketRunner.Options(threadName = "OpenHC-Wireless-$id", log = { AppLog.i(TAG, "[$id] 执行器：$it") }),
+            SocketRunner.Options(
+                threadName = "OpenHC-Wireless-$id",
+                log = { AppLog.i(TAG, "[$id] 执行器：$it") },
+                onThreadStart = io.github.gcbond.openhc.connection.SessionThreadPriority::apply,
+            ),
         )
         init {
             mic.attach { bytes, done ->

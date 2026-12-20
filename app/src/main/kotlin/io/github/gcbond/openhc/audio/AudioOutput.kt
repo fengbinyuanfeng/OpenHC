@@ -19,6 +19,7 @@ import io.github.gcbond.openhc.core.dmsdp.audio.AudioStreamInfo
 import io.github.gcbond.openhc.core.dmsdp.audio.AudioStreamListener
 import io.github.gcbond.openhc.core.dmsdp.audio.CarAudioFocus
 import io.github.gcbond.openhc.core.dmsdp.audio.ControlAudioSupersede
+import io.github.gcbond.openhc.core.dmsdp.audio.LaneRouteStickiness
 import io.github.gcbond.openhc.core.dmsdp.audio.PcmByteOrder
 import io.github.gcbond.openhc.core.dmsdp.audio.PhoneAudioFocus
 import io.github.gcbond.openhc.core.dmsdp.audio.PhoneCallPhase
@@ -75,7 +76,7 @@ internal class AudioOutput(
     /** 抓包到第一次有音频回调时才建（没声明扬声器、手机没要声音的连接不用开线程和文件）。 */
     private var capture: AudioCapture? = null
 
-    /** 一路一个播放器：键是（数据会话、SSRC、通道）。 */
+    /** 一路一个播放器：键是（数据会话、路号）；这一路放到哪个声道记在 [Stream.route]。 */
     private val streams = LinkedHashMap<StreamKey, Stream>()
     private val unsupportedSessions = HashSet<String>()
 
@@ -122,13 +123,18 @@ internal class AudioOutput(
     /**
      * 一个播放器对应的一路声音。[lane] 是这一路的编号（[AudioPacket.lane]，见 [AudioBus.lane]）：手机往一路声音里混进
      * 提示音之类时，SSRC 高 16 位的用途会变（例如 1 → 4097、1 → 0），SSRC 的附加标志位也会来回换，这些都还是同一路，
-     * 要接着用原来的播放器，不然会同时有两个播放器交替放空。载荷带包尾路号时只按包尾分路。用途变了要换声道时 [route]
-     * 不同，照样分开。
+     * 要接着用原来的播放器，不然会同时有两个播放器交替放空。载荷带包尾路号时只按包尾分路。
+     *
+     * 声道（[Stream.route]）不参与查找：微信语音这类 VoIP 的用途位会在一句话中间在 2（通话）和 0（不带）之间来回抖，
+     * 拿声道当键会建出两个播放器、把同一份声音切成两半，听感是一句话重复好几遍（实测踩到）。真的换了声道
+     * （例如第 0 路从导航换成语音助手）由 [streamFor] 按 [LaneRouteStickiness] 重建。
      */
-    private data class StreamKey(val dataSessionId: String, val lane: Long, val route: AudioRoute)
+    private data class StreamKey(val dataSessionId: String, val lane: Long)
 
     /** 一路声音。[sounding] 跟着播放器的「开始出声 / 放空」走，焦点按它算这个用途还在不在响。 */
-    private inner class Stream(val key: StreamKey, val usage: AudioUsage) : AudioPlayer.Listener {
+    private inner class Stream(val key: StreamKey, val usage: AudioUsage, val route: AudioRoute) : AudioPlayer.Listener {
+        /** 建出来的时刻（[SystemClock.elapsedRealtime]），用途抖动窗口从这里算。 */
+        val bornAt = SystemClock.elapsedRealtime()
         lateinit var player: AudioPlayer
         var packets = 0L
         private var sounding = false
@@ -165,7 +171,7 @@ internal class AudioOutput(
             player.close()
         }
 
-        fun label(): String = "${key.route.label}（${AudioBus.laneLabel(key.lane)}）"
+        fun label(): String = "${route.label}（${AudioBus.laneLabel(key.lane)}）"
     }
 
     override fun onAudioEvent(event: AudioEvent) {
@@ -479,9 +485,18 @@ internal class AudioOutput(
      */
     private fun streamFor(packet: AudioPacket, stale: MutableList<Stream>): Stream? {
         val info = packet.stream
-        val key = StreamKey(info.dataSessionId, packet.lane, packet.route)
+        // 一路声音一个播放器，路号就够（同一路里 SSRC 会变）。声道不参与查找，原因见 StreamKey。
+        val key = StreamKey(info.dataSessionId, packet.lane)
+        var route = packet.route
         streams[key]?.let { existing ->
-            if (existing.player.format.encoding == encodingOf(packet.codec)) return existing
+            // 微信语音这类 VoIP 会在一句话中间来回切「2 通话」和「0 不带」，规则见 LaneRouteStickiness。
+            route = LaneRouteStickiness.route(
+                currentRoute = existing.route,
+                packetRoute = packet.route,
+                usage = packet.usage,
+                ageMillis = SystemClock.elapsedRealtime() - existing.bornAt,
+            )
+            if (existing.player.format.encoding == encodingOf(packet.codec) && route == existing.route) return existing
             streams.remove(key)
             stale += existing
         }
@@ -495,8 +510,8 @@ internal class AudioOutput(
         } catch (e: IllegalArgumentException) {
             return unsupported(info, e.message ?: "格式不支持")
         }
-        val usage = usageOf(packet.route)
-        val stream = Stream(key, usage)
+        val usage = usageOf(route)
+        val stream = Stream(key, usage, route)
         // 播视频时音乐不垫：垫下去就是一秒的音画不同步。纯听音乐时垫（无线还要再多垫一点）。
         val videoThin = videoActive && usage == AudioUsage.MEDIA
         val audioish = usage == AudioUsage.MEDIA || usage == AudioUsage.NAVIGATION

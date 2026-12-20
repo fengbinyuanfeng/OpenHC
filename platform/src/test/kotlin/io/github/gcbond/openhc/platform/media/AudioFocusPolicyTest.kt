@@ -186,6 +186,32 @@ class AudioFocusPolicyTest {
     }
 
     @Test
+    fun transientFocusIsReleasedAfterSoundStopsEvenIfThePhoneNeverAbandons() {
+        // 语音助手那一路：手机要了焦点、放完却不发「放弃」。
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(AudioUsage.ASSISTANT, 0), 0)
+        policy.soundStarted(AudioUsage.ASSISTANT, 100)
+        policy.soundStopped(AudioUsage.ASSISTANT, 1_000)
+        assertEquals(1_000 + AudioFocusPolicy.TRANSIENT_HOLD_MILLIS, policy.nextDeadlineMillis, "停声后 HOLD 就放")
+        assertEquals(listOf(Command.Abandon(AudioUsage.ASSISTANT)), policy.onTick(1_500))
+        assertNull(policy.nextDeadlineMillis)
+    }
+
+    @Test
+    fun mediaFocusIsKeptWhileItIsStillSoundingEvenIfThePhoneAbandons() {
+        // 手机播报前常先发一次「放弃媒体焦点」，但音乐还在放：这时放了，播报结束后车机音量就只剩播报那一路。
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        policy.soundStarted(media, 10)
+        policy.phoneAbandoned(media, 100)
+        assertNull(policy.nextDeadlineMillis, "还在出声，先不放")
+
+        // 放弃的时间早就过了：声音一停，下一步就放。
+        assertEquals(listOf(Command.Abandon(media)), policy.soundStopped(media, 2_000), "声音停了才放")
+        assertNull(policy.nextDeadlineMillis)
+    }
+
+    @Test
     fun navigationThatNeverSoundsOrNeverStopsIsStillReleased() {
         val silent = AudioFocusPolicy(systemDucks = true)
         silent.granted(silent.phoneRequested(nav, 0), 0)

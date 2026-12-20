@@ -6,8 +6,8 @@ package io.github.gcbond.openhc.platform.media
  *
  * | 用途 | 按出声申请时 | 什么时候申请 | 什么时候放弃 |
  * |---|---|---|---|
- * | 媒体 | 长期（GAIN） | 手机要媒体焦点；手机从没发过焦点消息时，媒体这一路开始出声 | 手机放弃后 [MEDIA_RELEASE_MILLIS] 内没再要；手机从没发过焦点消息时，出声停了 [MEDIA_IDLE_MILLIS] |
- * | 导航、提示与语音 | 短暂并压低别人 | 手机的分流焦点消息要这一路，或这一路开始出声 | 这一路放完 [TRANSIENT_HOLD_MILLIS] 且手机没在要；手机要了却一直没声音，等 [TRANSIENT_WAIT_MILLIS]；手机放弃了却还在响，最多再等 [TRANSIENT_FORCE_MILLIS] |
+ * | 媒体 | 长期（GAIN） | 手机要媒体焦点；手机从没发过焦点消息时，媒体这一路开始出声 | 还在出声时先不放；手机放弃后 [MEDIA_RELEASE_MILLIS] 内没再要；手机从没发过焦点消息时，出声停了 [MEDIA_IDLE_MILLIS] |
+ * | 导航、提示与语音 | 短暂并压低别人 | 手机的分流焦点消息要这一路，或这一路开始出声 | 声音停了 [TRANSIENT_HOLD_MILLIS] 就放（手机不发放弃也放）；手机要了却一直没声音，等 [TRANSIENT_WAIT_MILLIS]；手机放弃了却还在响，最多再等 [TRANSIENT_FORCE_MILLIS] |
  * | 通话、铃声 | 短暂 | 同上；另外手机报来电 / 通话中时（[callStateChanged]）也申请，挂断前一直拿着 | 同上（挂断之后） |
  *
  * 来电、通话中：媒体在本地静音（不告诉手机，手机自己会处理它的音乐），挂断后恢复。语音助手在用（[assistantStateChanged]）：
@@ -450,15 +450,18 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     private fun releaseAt(slot: Slot): Long? {
         if (!slot.state.active || slot.pinned) return null
         if (slot.usage == AudioUsage.MEDIA) {
+            // 还在出声就先不放：手机播报前常先发「放弃媒体焦点」，声音其实没停，放了播报后就只剩播报那一路。
+            if (slot.sounding > 0) return null
             if (slot.phoneWants) return null
             val abandoned = slot.phoneAbandonedAt
             if (abandoned != null) return abandoned + MEDIA_RELEASE_MILLIS
-            if (phoneEverSent || slot.sounding > 0) return null
+            if (phoneEverSent) return null
             return slot.soundStoppedAt?.let { it + MEDIA_IDLE_MILLIS }
         }
         if (slot.sounding > 0) return slot.phoneAbandonedAt?.let { it + TRANSIENT_FORCE_MILLIS }
+        // 声音停了就按 HOLD 放，不管手机发没发「放弃」：有的手机放完不发放弃，以前会一直拿到连接结束。
         val quietSince = slot.soundStoppedAt ?: slot.requestedAt
-        return quietSince + if (slot.phoneWants) TRANSIENT_WAIT_MILLIS else TRANSIENT_HOLD_MILLIS
+        return quietSince + if (slot.phoneWants && slot.soundStoppedAt == null) TRANSIENT_WAIT_MILLIS else TRANSIENT_HOLD_MILLIS
     }
 
     /**
