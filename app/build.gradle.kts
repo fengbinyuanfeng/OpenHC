@@ -220,13 +220,12 @@ android {
         //   再过 20 多秒发 TEARDOWN 结束投屏；车机侧链路统计全部正常）——用户态协议栈收到不带数据、序号比期望小的
         //   纯 ACK（对方的 TCP 保活探测，seq = 期望序号 - 1）时回一个 ACK（标准做法，以前不回）；控制连接关闭时
         //   多记一条 ControlLastActivity（最后一次收到手机、最后一次发给手机各是多久前）。
-        // 356：搬上游 GGBondLab/OpenHC 11-26 ～ 12-18 的改动（LinkeZhang/OpenHC 410 的声道粘住一并搬来）——
-        //   SocketRunner 主动连接和接受的连接关 Nagle（tcpNoDelay），新增线程启动钩子 onThreadStart；应用按通道设线程
-        //   优先级（协议、视频读线程画面级紧急，声音读线程音频级，其余画面级），VideoDecoder 解码线程提到画面级紧急；
-        //   AudioFocusPolicy：媒体还在出声先不放（手机播报前常先发放弃媒体焦点）、短暂的一路停声 500ms 就放（手机不发
-        //   放弃也放）；AudioPlayer 读头停 250ms 不动也按放空处理；一路只按（数据会话、路号）找播放器，没带用途沿用
-        //   原声道（LaneRouteStickiness），修微信语音一句话重复好几遍。
-        versionCode = 356
+        // 357：只留本车（MX9A0，安卓 4.2.2，有线走用户态协议栈）用得上的上游改动（GGBondLab/OpenHC 11-26 ～ 12-18、
+        //   LinkeZhang/OpenHC 410）——VideoDecoder 解码线程提到画面级紧急；AudioFocusPolicy：媒体还在出声先不放（手机
+        //   播报前常先发放弃媒体焦点）、短暂的一路停声 500ms 就放（手机不发放弃也放）；AudioPlayer 读头停 250ms 不动
+        //   也按放空处理；一路只按（数据会话、路号）找播放器，没带用途沿用原声道（LaneRouteStickiness），修微信语音
+        //   一句话重复好几遍。上游 SocketRunner（TUN / 无线用）的 TCP 关 Nagle 与线程优先级改动不搬。
+        versionCode = 357
         versionName = "0.3.8-android4"
         // 方法数超过 64K，安卓 4.x 要用 MultiDex 分包（5.0 起系统自带）。
         multiDexEnabled = true

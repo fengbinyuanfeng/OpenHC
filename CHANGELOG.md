@@ -2,20 +2,18 @@
 
 ## 未发布
 
-### 搬 GitHub 上游的新改动：TCP 关 Nagle 与线程优先级、音频焦点两处修正、播放头停住按放空、微信语音声道粘住（versionCode 356）
+### 只留本车用得上的上游改动：视频解码线程提优先级、音频焦点两处修正、播放头停住按放空、微信语音声道粘住（versionCode 357）
 
 2026-12-20 逐个看了 GitHub 上的同类项目：上游 GGBondLab/OpenHC 的 main（到 12-18 的合并）、LinkeZhang/OpenHC 的
 main 与 android4-support、shihabal3amri/DiPlay、pojianhuaidao/HiCar、Brunooooooooooooooo/OpenHC-E01、DongShull/CarO 等。
 **无线没有软件办法**：所有 HiCar 接收端都靠手机先连上车机的安卓蓝牙（RFCOMM，UUID FE35）配对握手，再切 WiFi 传数据；
 MX9A0 的蓝牙模块不走安卓蓝牙栈（没有 HCI 设备、`/sys/class/bluetooth` 不存在），所以无线在这台车机上用不了，
-其余项目也没有绕开安卓蓝牙的办法。下面是上游 11-26 ～ 12-18 的新改动里对本车（有线、安卓 4.2.2）用得上的：
+其余项目也没有绕开安卓蓝牙的办法。
 
-- **会话 TCP 关掉 Nagle**（[SocketRunner]）：车机往手机发的多是小包（触摸、按键、控制应答），等上一包被确认再攒着发
-  会白白慢一个来回。主动连接和接受的连接都设 `tcpNoDelay`；设不上照常用。
-- **执行器各线程按通道提优先级**（[SocketRunner] / [SessionThreadPriority] / [VideoDecoder]）：执行器新增线程启动钩子
-  `onThreadStart`（core 不引用安卓类），应用按通道设优先级：协议线程、视频读线程按画面级（紧急），声音读线程按音频级，
-  其余连接按画面级；视频解码线程从显示级提到画面级（紧急）。车机别的应用一忙，默认优先级的线程会被晚调度几十毫秒，
-  出帧和声音入队跟着抖。这只作用于 TUN 模式的内核执行器；用户态协议栈（[UsbSocketRunner]）的线程优先级 354 已按音频级设过。
+本仓库只维护这台车（MX9A0，安卓 4.2.2，有线走用户态协议栈），只搬在这台车上真正跑得到的改动（上游 11-26 ～ 12-18）：
+
+- **视频解码线程提到画面级（紧急）**（[VideoDecoder]）：以前是显示级；车机别的应用一忙，解码线程会被晚调度几十毫秒，
+  出帧跟着抖。
 - **音频焦点两处修正**（[AudioFocusPolicy]）：① 媒体焦点还在出声时先不放，哪怕手机先发了「放弃媒体焦点」——手机播报前
   常这样，以前放了之后播报结束车机音量就只剩播报那一路，调不了媒体音量；② 导航、提示与语音这些短暂的一路，声音停了
   [TRANSIENT_HOLD_MILLIS]（500ms）就放，不管手机发没发「放弃」——有的手机放完不发，以前会一直拿到连接结束。
@@ -27,15 +25,15 @@ MX9A0 的蓝牙模块不走安卓蓝牙栈（没有 HCI 设备、`/sys/class/blu
   跳一次就多建一个播放器，同一份声音被切成两半各自攒缓冲、反复放空。现在一路只按（数据会话、路号）找播放器：没带用途的包
   沿用这一路原来的声道，刚建好 3 秒内的用途抖动也不换，真换了声道（通话中插进导航播报等）才重建。
 
-没有搬的（对本车用不上，或依赖上游的界面框架）：
+没有搬的（这台车用不上，或依赖上游的界面框架）：
 
+- 上游 `SocketRunner`（内核执行器，TUN 模式与无线用）的 TCP 关 Nagle 与按通道提线程优先级（`onThreadStart`）：这台车的
+  有线走用户态协议栈（[UsbSocketRunner]），354 已把它的线程按音频级设过，用不上。
 - 无线漂移补偿与「留住晚到的数据」（上游 60c2dbc / e5dc019）：只对无线有用；本仓库有线声音另有 650ms 垫底与放空加厚。
 - 无线调试 WiFi 锁（53d4610）、开机连接偏好（#150）、投屏区域自动适配（bb753a1，基于上游 Compose 界面与安卓 11+
   窗口接口）：无线用不了；本地界面是 View 实现，有线投屏区域一直正常。
 - 导航数字增益（dd2ee14）：纯逻辑部分可搬，但设置项要按本地 View 界面重做，默认 0dB 不改变任何声音，这次先不加。
 
-[SocketRunner]: core/session/src/main/kotlin/io/github/gcbond/openhc/core/session/SocketRunner.kt
-[SessionThreadPriority]: app/src/main/kotlin/io/github/gcbond/openhc/connection/SessionThreadPriority.kt
 [VideoDecoder]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/VideoDecoder.kt
 [AudioFocusPolicy]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioFocusPolicy.kt
 [AudioPlayer]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioPlayer.kt
