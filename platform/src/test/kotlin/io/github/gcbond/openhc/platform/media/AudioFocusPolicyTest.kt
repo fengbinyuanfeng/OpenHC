@@ -514,4 +514,32 @@ class AudioFocusPolicyTest {
         policy.granted(policy.phoneRequested(media, 10_000), 10_000)
         assertEquals(emptyList(), policy.assistantStateChanged(true, 11_000), "新会话里助手没有单独一路，不压媒体")
     }
+
+    @Test
+    fun newNavigationRequestDoesNotReusePreviousStopTime() {
+        val policy = AudioFocusPolicy(false)
+        policy.phoneRequested(nav, 0)
+        policy.requestResult(nav, Result.GRANTED, 1)
+        policy.soundStarted(nav, 10)
+        policy.soundStopped(nav, 100)
+        assertEquals(listOf(Command.Abandon(nav)), policy.onTick(600))
+        val commands = policy.phoneRequested(nav, 2000)
+        assertTrue(commands.single() is Command.Request)
+        assertTrue(policy.holds(nav))
+        assertTrue(policy.onTick(6999).isEmpty())
+        assertEquals(listOf(Command.Abandon(nav)), policy.onTick(7000))
+    }
+
+    @Test
+    fun newRequestDuringHoldGetsItsOwnWaitTime() {
+        val policy = AudioFocusPolicy(false)
+        policy.phoneRequested(nav, 0)
+        policy.requestResult(nav, Result.GRANTED, 1)
+        policy.soundStarted(nav, 10)
+        policy.soundStopped(nav, 6000)
+        assertTrue(policy.phoneRequested(nav, 6200).isEmpty())
+        assertTrue(policy.onTick(6500).isEmpty())
+        assertTrue(policy.holds(nav))
+        assertEquals(listOf(Command.Abandon(nav)), policy.onTick(11200))
+    }
 }

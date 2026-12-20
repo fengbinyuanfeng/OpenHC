@@ -2,6 +2,22 @@
 
 ## 未发布
 
+### 连续播报焦点计时修正：新一轮申请不再沿用上一轮的停声时间（versionCode 358）
+
+2026-12-20 接续只针对本车（MX9A0 有线用户态协议栈）的口径，把上游 main 12-18 里唯一还没搬的音频焦点修正补上：
+
+- **连续播报时新一轮申请不会被上一轮的停声时间提前结束**（[AudioFocusPolicy]）：导航连续播报、微信语音这类场景，
+  手机常常先为下一句申请焦点、隔一会儿才送来声音。以前申请时如果上一轮的 `soundStoppedAt` 还在，计时会接着用那个
+  旧时间，申请等不到声音就被当作「声音已停」放弃，焦点断续、声音被压低或断掉。现在 `phoneRequested` 发现上一轮
+  停声时间还在时先清掉它、把申请时间重置为当前时刻，让这一轮拿到完整的等待时间。补了 2 个单元测试
+  （[AudioFocusPolicyTest]：`newNavigationRequestDoesNotReusePreviousStopTime`、
+  `newRequestDuringHoldGetsItsOwnWaitTime`）。
+
+[AudioFocusPolicy]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioFocusPolicy.kt
+[AudioFocusPolicyTest]: platform/src/test/kotlin/io/github/gcbond/openhc/platform/media/AudioFocusPolicyTest.kt
+
+其余与 357 相同。
+
 ### 只留本车用得上的上游改动：视频解码线程提优先级、音频焦点两处修正、播放头停住按放空、微信语音声道粘住（versionCode 357）
 
 2026-12-20 逐个看了 GitHub 上的同类项目：上游 GGBondLab/OpenHC 的 main（到 12-18 的合并）、LinkeZhang/OpenHC 的

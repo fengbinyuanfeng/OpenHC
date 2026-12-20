@@ -187,6 +187,11 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
     fun phoneRequested(usage: AudioUsage, nowMillis: Long, gain: Gain? = null): List<Command> {
         phoneEverSent = true
         val slot = slot(usage)
+        // 新一轮播报可能先申请焦点、稍后才送来声音。上一轮的停声时间不能提前结束这次申请。
+        if (slot.soundStoppedAt != null) {
+            slot.soundStoppedAt = null
+            slot.requestedAt = nowMillis
+        }
         slot.phoneWants = true
         slot.phoneAbandonedAt = null
         val wanted = gain ?: gainOf(usage)

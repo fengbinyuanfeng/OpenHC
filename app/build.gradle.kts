@@ -225,7 +225,7 @@ android {
         //   播报前常先发放弃媒体焦点）、短暂的一路停声 500ms 就放（手机不发放弃也放）；AudioPlayer 读头停 250ms 不动
         //   也按放空处理；一路只按（数据会话、路号）找播放器，没带用途沿用原声道（LaneRouteStickiness），修微信语音
         //   一句话重复好几遍。上游 SocketRunner（TUN / 无线用）的 TCP 关 Nagle 与线程优先级改动不搬。
-        versionCode = 357
+        versionCode = 358
         versionName = "0.3.8-android4"
         // 方法数超过 64K，安卓 4.x 要用 MultiDex 分包（5.0 起系统自带）。
         multiDexEnabled = true
