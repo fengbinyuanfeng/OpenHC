@@ -2,6 +2,35 @@
 
 ## 未发布
 
+### 导航和音乐分开送默认开：导航单独一路、播报时不压低音乐（versionCode 359）
+
+按车主「导航声音和其他多媒体声音分离，开启车机导航时不要压低播放音乐的声音」：
+
+- **多声道分流默认开**（[AudioPreferences.multiBus]）：向手机声明多音频总线（`MultiAudioBusPolicy 8:4096:1`），手机把
+  音乐放第 8 路、导航播报放第 0 路。导航那一路按导航用途（`AudioUsage.NAVIGATION`）走车机的导航声道，音乐那一路照旧。
+- **播报时不压低音乐**（[AudioFocusPolicy]，12-09 分流实车日志核对）：导航焦点是按「短暂，压低别人」向系统申请的，
+  老系统（安卓 5 以前，`systemDucks=false`）的系统会因此通知媒体「暂时可压低」——这是车机自己引起的，按自己引起的不
+  处理，不下发压低、也不给手机发「可以压低」；别的应用真的要压低时照常。补 1 个单元测试
+  （[AudioFocusPolicyTest]：`ourOwnSplitNavigationDoesNotDuckTheMediaOnOldSystems`）。
+- **扛住手机在播报开始时的暂停供数**（[AudioOutput]，同一份 12-09 实车日志）：分流开着时，手机在每句导航开始那阵停供
+  音乐 0.8～1.1 秒、导航 0.8～1.2 秒，随后约 2 倍速补发（实测一次积压超限丢掉 2.3 秒）。4.x 有线开着分流时垫底
+  650 → 1400ms（起播门槛约 1480ms，稳态约 1.57 秒），更长的由放空自适应（最多 +400ms）兜底；媒体突发上限加宽 2500ms
+  去掉了「没在播视频」这个条件——投屏时视频流一直在，原来等于从未生效，现在补发整段留下、由稳态削峰把延迟慢慢压回。
+  [AudioTuning] 垫底上限单独放宽到 2000ms（`MAX_CUSHION_MILLIS`），[AudioLatencyTuningTest] 补 1 个测试。
+- **设置页开关**：「声音（实验）」里多「导航和音乐分开送」（默认开，下次连接生效，`PendingSetting.AUDIO_MULTI_BUS`，
+  离开设置页时提醒重连）；关掉回到旧行为（混在一起送、手机自己压低音乐，垫底 650ms）。
+
+已知代价：分流开着时声音比画面晚约 1.5 秒（看视频时音画差变大）；导航播报也因为垫底加厚比原来晚约 0.7 秒开始。
+
+[AudioPreferences]: app/src/main/kotlin/io/github/gcbond/openhc/settings/AudioPreferences.kt
+[AudioOutput]: app/src/main/kotlin/io/github/gcbond/openhc/audio/AudioOutput.kt
+[AudioFocusPolicy]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioFocusPolicy.kt
+[AudioTuning]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioTuning.kt
+[AudioFocusPolicyTest]: platform/src/test/kotlin/io/github/gcbond/openhc/platform/media/AudioFocusPolicyTest.kt
+[AudioLatencyTuningTest]: platform/src/test/kotlin/io/github/gcbond/openhc/platform/media/AudioLatencyTuningTest.kt
+
+其余与 358 相同。
+
 ### 连续播报焦点计时修正：新一轮申请不再沿用上一轮的停声时间（versionCode 358）
 
 2026-12-20 接续只针对本车（MX9A0 有线用户态协议栈）的口径，把上游 main 12-18 里唯一还没搬的音频焦点修正补上：

@@ -43,7 +43,7 @@ class AudioTuning(
         require(trimStepMillis > 0) { "每次削峰的时长必须为正" }
         require(trackMillis > 0) { "音轨缓冲必须为正" }
         require(extraDelayMillis in 0..MAX_EXTRA_DELAY_MILLIS) { "声音延后超出范围: $extraDelayMillis" }
-        require(cushionMillis in 0..MAX_EXTRA_DELAY_MILLIS) { "垫底超出范围: $cushionMillis" }
+        require(cushionMillis in 0..MAX_CUSHION_MILLIS) { "垫底超出范围: $cushionMillis" }
         require(AudioStreamChoice.normalize(mediaStream) == mediaStream) { "音乐声道超出范围: $mediaStream" }
         require(AudioStreamChoice.normalize(navigationStream) == navigationStream) { "导航声道超出范围: $navigationStream" }
     }
@@ -97,6 +97,9 @@ class AudioTuning(
 
     companion object {
         const val MAX_EXTRA_DELAY_MILLIS = 1_000
+
+        /** 垫底的上限：由连接方式决定（不归设置管），4.x 老车机有线开着分流时到 1400ms。 */
+        const val MAX_CUSHION_MILLIS = 2_000
 
         /** 毫秒换算成帧（向下取整，至少 1 帧）。 */
         fun framesFor(sampleRate: Int, millis: Int): Int = maxOf(1, (sampleRate.toLong() * millis / 1000).toInt())

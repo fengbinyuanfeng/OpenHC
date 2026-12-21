@@ -24,7 +24,7 @@
     <string name="settings_audio_preview_rejected">车机不认 %1$d 号，按「自动」放的。</string>
     <string name="settings_audio_preview_failed">试听失败：%1$s</string>
     <string name="settings_audio_debug_title">调试开关（实验用）</string>
-    <string name="settings_audio_debug_hint">只用来在真机上对比声音的编码、传输和分路，平时保持默认（PCM、TCP、多声道分流关）。</string>
+    <string name="settings_audio_debug_hint">只用来在真机上对比声音的编码和传输，平时保持默认（PCM、TCP）。</string>
     <string name="settings_audio_codec">音频编码</string>
     <string name="settings_audio_codec_pcm">PCM（不压缩，默认：延迟更低；某台手机在 PCM 下不出声会自动改用 AAC，记在下面）</string>
     <string name="settings_audio_codec_aac">AAC（压缩：所有手机都用 AAC）</string>
@@ -34,8 +34,8 @@
     <string name="settings_audio_fallback_item">%1$s（编号 %2$s）：%3$s，%4$s 记下</string>
     <string name="settings_audio_fallback_unnamed">没报名字的手机</string>
     <string name="settings_audio_fallback_reset">恢复 PCM</string>
-    <string name="settings_audio_multi_bus">多声道分流（默认关）</string>
-    <string name="settings_audio_multi_bus_hint">关着时所有声音混在一起送、都走媒体音量，导航播报时音乐不断（推荐）。开着时向手机声明多音频总线：导航播报单独一路，放到车机的导航声道；但手机会在播报时把音乐暂停约 1 秒，音乐听起来断一下。</string>
+    <string name="settings_audio_multi_bus">导航和音乐分开送</string>
+    <string name="settings_audio_multi_bus_hint">开着时（默认）向手机声明多音频总线：导航播报单独一路、放到车机的导航声道，车机按导航用途要短暂焦点，不压低音乐、也不让手机压低。每句播报开始时手机会暂停供数约 1 秒，车机多垫缓冲扛过去（声音比画面晚约 1.5 秒）。关掉后手机把导航混在音乐里送、播报时自己压低音乐，延迟低些。</string>
     <string name="settings_audio_transport">传输方式</string>
     <string name="settings_audio_transport_tcp">TCP（默认）</string>
     <string name="settings_audio_low_latency">低延迟输出（默认开）</string>

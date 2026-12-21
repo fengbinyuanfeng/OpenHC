@@ -15,6 +15,7 @@ enum class PendingSetting(val wirelessOnly: Boolean = false) {
     MEDIA_KEYS,
     BLUETOOTH_ADDRESS,
     AUDIO_ENABLED,
+    AUDIO_MULTI_BUS,
     AUDIO_DELAY,
     NAVIGATION_STREAM,
     MEDIA_STREAM,

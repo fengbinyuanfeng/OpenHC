@@ -50,12 +50,24 @@ class AudioLatencyTuningTest {
         assertTrue("垫底 +650ms" in tuning.toString())
     }
 
+    /** 4.x 有线开着分流：垫底 1400ms（起播 1480ms、目标 1500ms），媒体再加宽突发上限 2500ms（上限 4200ms）。 */
+    @Test
+    fun splitCushionOnLegacyWiredRaisesEveryThresholdAndKeepsHeadroom() {
+        val tuning = AudioTuning(trackMillis = 60).withCushion(1_400).withMaxCushion(2_500)
+        assertEquals(71_040, tuning.startFrames(48_000), "起播 80 + 1400ms")
+        assertEquals(72_000, tuning.targetFrames(48_000), "削峰目标 100 + 1400ms")
+        assertEquals(201_600, tuning.maxFrames(48_000), "上限 300 + 1400 + 2500ms")
+        assertTrue("垫底 +1400ms" in tuning.toString())
+    }
+
     @Test
     fun tuningRejectsBadValues() {
         assertFailsWith<IllegalArgumentException> { AudioTuning(startMillis = 0) }
         assertFailsWith<IllegalArgumentException> { AudioTuning(startMillis = 120, targetMillis = 100) }
         assertFailsWith<IllegalArgumentException> { AudioTuning(extraDelayMillis = -50) }
         assertFailsWith<IllegalArgumentException> { AudioTuning(extraDelayMillis = 2_000) }
+        assertFailsWith<IllegalArgumentException> { AudioTuning(cushionMillis = -1) }
+        assertFailsWith<IllegalArgumentException> { AudioTuning(cushionMillis = AudioTuning.MAX_CUSHION_MILLIS + 1) }
     }
 
     // ---------------- 稳态削峰 ----------------

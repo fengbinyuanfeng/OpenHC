@@ -17,8 +17,8 @@ import io.github.gcbond.openhc.platform.media.AudioTuning
  * 声音相关的设置（单独一个 SharedPreferences 文件）。改动在下一次连接时生效。任意线程可读写。
  *
  * 编码默认 PCM（延迟比 AAC 低），配合按手机的兜底：某台手机在 PCM 下不出声，就记下来、下次连接对它改声明 AAC
- * （见 [PcmFallbackBook]），设置页能看到并恢复。用户自己选了 AAC 就一律 AAC。传输方式、多声道分流、低延迟输出
- * 是给真机实验用的调试开关，平时保持默认。
+ * （见 [PcmFallbackBook]），设置页能看到并恢复。用户自己选了 AAC 就一律 AAC。导航和音乐分开送（多声道分流）默认开；
+ * 传输方式、低延迟输出是给真机实验用的调试开关，平时保持默认。
  */
 class AudioPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -39,12 +39,13 @@ class AudioPreferences(context: Context) {
         set(value) = prefs.edit { putString(KEY_TRANSPORT, if (value == AudioTransport.UDP) VALUE_UDP else VALUE_TCP) }
 
     /**
-     * 调试：声明多音频总线（导航语音单独一路、走导航声道）。默认关；开着时手机会把导航从音乐里分出来单独发，
-     * 播报时把音乐暂停约 1 秒（2026-12 实车实测，就是音乐断一下的来源）。关着时手机把导航混进音乐一路送、
-     * 自己压低音乐，音乐不断。想要导航走车机导航声道再打开。
+     * 导航和音乐分开送（多声道分流）：向手机声明多音频总线，导航播报单独一路、走车机的导航声道；车机这边按导航用途
+     * 要「短暂、压低别人」的焦点，并把它当成自己引起的，不压低音乐。默认开（2026-12 实车日志：开着时导航播报期间
+     * 车机这边从没压低过音乐、也没让手机压低）。关着时手机把导航混进音乐一路送、播报时自己压低音乐。
+     * 开着时手机在每句播报开始那阵会暂停给音乐、导航供数约 1 秒（见 AudioOutput 的垫底加厚与突发上限）。
      */
     var multiBus: Boolean
-        get() = prefs.getBoolean(KEY_MULTI_BUS, false)
+        get() = prefs.getBoolean(KEY_MULTI_BUS, true)
         set(value) = prefs.edit { putBoolean(KEY_MULTI_BUS, value) }
 
     /**

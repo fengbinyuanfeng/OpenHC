@@ -727,6 +727,7 @@ class MainActivity : Activity() {
                 PendingSetting.MEDIA_KEYS -> MediaKeyPreferences(this).enabled.toString()
                 PendingSetting.BLUETOOTH_ADDRESS -> settings.manualBluetoothAddress.orEmpty()
                 PendingSetting.AUDIO_ENABLED -> audio.enabled.toString()
+                PendingSetting.AUDIO_MULTI_BUS -> audio.multiBus.toString()
                 PendingSetting.AUDIO_DELAY -> audio.delayMillis.toString()
                 PendingSetting.NAVIGATION_STREAM -> audio.navigationStream.toString()
                 PendingSetting.MEDIA_STREAM -> audio.mediaStream.toString()
@@ -747,6 +748,7 @@ class MainActivity : Activity() {
         PendingSetting.MEDIA_KEYS -> R.string.settings_media_keys
         PendingSetting.BLUETOOTH_ADDRESS -> R.string.settings_bt
         PendingSetting.AUDIO_ENABLED -> R.string.settings_audio_enabled
+        PendingSetting.AUDIO_MULTI_BUS -> R.string.settings_audio_multi_bus
         PendingSetting.AUDIO_DELAY -> R.string.settings_audio_delay
         PendingSetting.NAVIGATION_STREAM -> R.string.settings_audio_navigation_stream
         PendingSetting.MEDIA_STREAM -> R.string.settings_audio_media_stream

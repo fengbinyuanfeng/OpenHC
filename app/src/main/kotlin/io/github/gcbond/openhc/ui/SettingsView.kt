@@ -1215,6 +1215,17 @@ internal class SettingsView(context: Context) : ScrollView(context) {
             rebuild()
         }
 
+        // 导航和音乐分开送（多声道分流）：默认开，导航单独一路、不压低音乐。
+        rows += switchRow(
+            context = context,
+            title = context.getString(R.string.settings_audio_multi_bus),
+            description = context.getString(R.string.settings_audio_multi_bus_hint),
+            checked = prefs.multiBus,
+        ) { value ->
+            prefs.multiBus = value
+            rebuild()
+        }
+
         // 声音延后。
         val delays = AudioPreferences.DELAY_CHOICES
         rows += choiceRow(

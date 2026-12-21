@@ -173,6 +173,43 @@ class AudioFocusPolicyTest {
         assertEquals(emptyList(), policy.focusChanged(media, Change.GAIN, 4_501), "媒体拿回焦点：本来就没告诉过手机")
     }
 
+    /** 安卓 5 以前（systemDucks=false）分流导航要「短暂，压低别人」的焦点：系统随之通知媒体可压低，是我们自己引起的，
+     *  不能真的压低音乐、也不能告诉手机；同一轮重复申请、下一轮重新申请都不压，别的应用真压低时照常压。 */
+    @Test
+    fun ourOwnSplitNavigationDoesNotDuckTheMediaOnOldSystems() {
+        val policy = AudioFocusPolicy(systemDucks = false)
+        policy.granted(policy.phoneRequested(media, 0), 0)
+        assertEquals(listOf(Command.Request(nav, Gain.TRANSIENT_MAY_DUCK)), policy.phoneRequested(nav, 1_000))
+        policy.requestResult(nav, Result.GRANTED, 1_000)
+        assertEquals(
+            emptyList(),
+            policy.focusChanged(media, Change.LOSS_TRANSIENT_CAN_DUCK, 1_001),
+            "自己引起的可压低：不压音乐、不告诉手机",
+        )
+        assertEquals(emptyList(), policy.phoneRequested(nav, 1_500), "同一轮播报再要一次也不重复申请")
+        assertEquals(emptyList(), policy.soundStarted(nav, 1_600))
+        assertEquals(emptyList(), policy.soundStopped(nav, 2_000))
+        assertEquals(emptyList(), policy.phoneAbandoned(nav, 2_000))
+        assertEquals(listOf(Command.Abandon(nav)), policy.onTick(2_500))
+        // 下一句播报开始：导航焦点重新申请，系统再通知媒体可压低，仍不压音乐。
+        assertEquals(
+            listOf(Command.Request(nav, Gain.TRANSIENT_MAY_DUCK)),
+            policy.granted(policy.soundStarted(nav, 3_000), 3_000),
+        )
+        assertEquals(emptyList(), policy.focusChanged(media, Change.LOSS_TRANSIENT_CAN_DUCK, 3_001))
+        assertEquals(emptyList(), policy.soundStopped(nav, 4_000))
+        assertEquals(listOf(Command.Abandon(nav)), policy.onTick(4_500))
+        // 别的应用真的要压低：照常压低并告诉手机。
+        assertEquals(
+            listOf(Command.Volume(media, Level.DUCKED), Command.NotifyPhone(PhoneChange.DUCK)),
+            policy.focusChanged(media, Change.LOSS_TRANSIENT_CAN_DUCK, 10_000),
+        )
+        assertEquals(
+            listOf(Command.Volume(media, Level.NORMAL), Command.NotifyPhone(PhoneChange.GAINED)),
+            policy.focusChanged(media, Change.GAIN, 11_000),
+        )
+    }
+
     @Test
     fun navigationWithoutPhoneMessagesFollowsItsSound() {
         val policy = AudioFocusPolicy(systemDucks = true)
