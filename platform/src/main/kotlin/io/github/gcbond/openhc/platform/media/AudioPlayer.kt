@@ -653,8 +653,8 @@ class AudioPlayer(
         /** 放空后每加厚一档的毫秒数（[growAfterStarve]）。 */
         const val STARVE_GROWTH_MILLIS = 200
 
-        /** 放空自适应最多加厚的毫秒数：两档，最多再扛约 0.4 秒的断供（实车日志里音频断供最长约 0.45 秒）。 */
-        const val MAX_STARVE_GROWTH_MILLIS = 400
+        /** 放空自适应最多加厚的毫秒数：三档（650 → 1250ms），手机在分流播报时停供最长约 1.2 秒（12-09 实车日志）也能扛住。 */
+        const val MAX_STARVE_GROWTH_MILLIS = 600
 
         /** 两次放空隔多久之内算「接连放空」（供数成段断），才加厚；更久的多半是用户暂停播放。 */
         const val STARVE_CLUSTER_NANOS = 15_000_000_000L

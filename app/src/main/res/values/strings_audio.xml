@@ -35,7 +35,7 @@
     <string name="settings_audio_fallback_unnamed">没报名字的手机</string>
     <string name="settings_audio_fallback_reset">恢复 PCM</string>
     <string name="settings_audio_multi_bus">导航和音乐分开送</string>
-    <string name="settings_audio_multi_bus_hint">开着时（默认）向手机声明多音频总线：导航播报单独一路、放到车机的导航声道，车机按导航用途要短暂焦点，不压低音乐、也不让手机压低。每句播报开始时手机会暂停供数约 1 秒，车机多垫缓冲扛过去（声音比画面晚约 1.5 秒）。关掉后手机把导航混在音乐里送、播报时自己压低音乐，延迟低些。</string>
+    <string name="settings_audio_multi_bus_hint">开着时（默认）向手机声明多音频总线：导航播报单独一路、放到车机的导航声道，车机按导航用途要短暂焦点，不压低音乐、也不让手机压低。关掉后手机把导航混在音乐里送、播报时自己压低音乐。改动下次连接生效。</string>
     <string name="settings_audio_transport">传输方式</string>
     <string name="settings_audio_transport_tcp">TCP（默认）</string>
     <string name="settings_audio_low_latency">低延迟输出（默认开）</string>

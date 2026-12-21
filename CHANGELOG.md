@@ -2,32 +2,36 @@
 
 ## 未发布
 
-### 导航和音乐分开送默认开：导航单独一路、播报时不压低音乐（versionCode 359）
+### 分流时不再多垫缓冲：TCP 接收窗口缩放，声音回到约 0.8 秒延迟（versionCode 360）
 
-按车主「导航声音和其他多媒体声音分离，开启车机导航时不要压低播放音乐的声音」：
+车主不接受 359 的代价（声音比画面晚约 1.5 秒、导航晚约 0.7 秒），这一版把延迟还回去，同时留住「导航和音乐分开送」：
 
-- **多声道分流默认开**（[AudioPreferences.multiBus]）：向手机声明多音频总线（`MultiAudioBusPolicy 8:4096:1`），手机把
-  音乐放第 8 路、导航播报放第 0 路。导航那一路按导航用途（`AudioUsage.NAVIGATION`）走车机的导航声道，音乐那一路照旧。
-- **播报时不压低音乐**（[AudioFocusPolicy]，12-09 分流实车日志核对）：导航焦点是按「短暂，压低别人」向系统申请的，
-  老系统（安卓 5 以前，`systemDucks=false`）的系统会因此通知媒体「暂时可压低」——这是车机自己引起的，按自己引起的不
-  处理，不下发压低、也不给手机发「可以压低」；别的应用真的要压低时照常。补 1 个单元测试
-  （[AudioFocusPolicyTest]：`ourOwnSplitNavigationDoesNotDuckTheMediaOnOldSystems`）。
-- **扛住手机在播报开始时的暂停供数**（[AudioOutput]，同一份 12-09 实车日志）：分流开着时，手机在每句导航开始那阵停供
-  音乐 0.8～1.1 秒、导航 0.8～1.2 秒，随后约 2 倍速补发（实测一次积压超限丢掉 2.3 秒）。4.x 有线开着分流时垫底
-  650 → 1400ms（起播门槛约 1480ms，稳态约 1.57 秒），更长的由放空自适应（最多 +400ms）兜底；媒体突发上限加宽 2500ms
-  去掉了「没在播视频」这个条件——投屏时视频流一直在，原来等于从未生效，现在补发整段留下、由稳态削峰把延迟慢慢压回。
-  [AudioTuning] 垫底上限单独放宽到 2000ms（`MAX_CUSHION_MILLIS`），[AudioLatencyTuningTest] 补 1 个测试。
-- **设置页开关**：「声音（实验）」里多「导航和音乐分开送」（默认开，下次连接生效，`PendingSetting.AUDIO_MULTI_BUS`，
-  离开设置页时提醒重连）；关掉回到旧行为（混在一起送、手机自己压低音乐，垫底 650ms）。
+- **撤掉分流时多垫的 750ms**（[AudioOutput]）：4.x 有线回到垫底 650ms（起播门槛约 730ms、稳态约 0.8 秒，与 358 相同），
+  分流仍默认开（导航单独一路、播报时不压低音乐）。媒体突发上限加宽 2500ms 保留（补发时整段留下，由稳态削峰慢慢压回）。
+- **根因：车机 TCP 接收窗口太小**（[TcpConnection]、[UserSpaceStack]）：用户态协议栈原来通告 64KB、不缩放的窗口，
+  USB 网卡一个来回约 0.2 秒，手机→车机吞吐被压在 0.3MB/s 上下——音乐单路（PCM 约 0.2MB/s）加视频刚好够；
+  分流后两路 PCM 再加视频顶到上限，手机的音频发送在播报那阵被窗口卡住：播报时停供、播完约 2 倍速补发（12-09 实车
+  日志里的「暂停约 1 秒、补发丢 2 秒多」）。现在按 RFC 7323 在 SYN / SYN+ACK 里带窗口缩放选项（`WINDOW_SCALE = 6`，
+  以 64 字节为单位，接收缓冲 1MB 通告成 16384，对端可同时有 1MB 在途；SYN 自己的窗口字段不缩放）；对端 SYN 没带
+  这个选项时退回原样（不缩放、64KB 封顶）。接受连接时日志记一行协商到的窗口缩放因子，下次实车日志可核对。
+  补 5 个单元测试（[TcpConnectionTest] 3 个、[UserSpaceStackTest] 2 个）。
+- **放空自适应上限 400 → 600ms**（[AudioPlayer]）：万一手机还是停供，接连放空时缓冲从 650ms 自动加厚到最多
+  1250ms（约 1.42 秒延迟）兜底；[AudioLatencyTuningTest] 跟着更新。
 
-已知代价：分流开着时声音比画面晚约 1.5 秒（看视频时音画差变大）；导航播报也因为垫底加厚比原来晚约 0.7 秒开始。
+已知取舍：分流开着时若手机在播报开始仍停供（要等实车日志验证），前一两句播报可能放空一次，之后自动加厚到不再断。
+关掉「导航和音乐分开送」仍是旧的混送方式（手机自己压低音乐）。
 
 [AudioPreferences]: app/src/main/kotlin/io/github/gcbond/openhc/settings/AudioPreferences.kt
 [AudioOutput]: app/src/main/kotlin/io/github/gcbond/openhc/audio/AudioOutput.kt
 [AudioFocusPolicy]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioFocusPolicy.kt
 [AudioTuning]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioTuning.kt
+[AudioPlayer]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioPlayer.kt
+[TcpConnection]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/net/tcp/TcpConnection.kt
+[UserSpaceStack]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/net/stack/UserSpaceStack.kt
 [AudioFocusPolicyTest]: platform/src/test/kotlin/io/github/gcbond/openhc/platform/media/AudioFocusPolicyTest.kt
 [AudioLatencyTuningTest]: platform/src/test/kotlin/io/github/gcbond/openhc/platform/media/AudioLatencyTuningTest.kt
+[TcpConnectionTest]: platform/src/test/kotlin/io/github/gcbond/openhc/platform/net/tcp/TcpConnectionTest.kt
+[UserSpaceStackTest]: platform/src/test/kotlin/io/github/gcbond/openhc/platform/net/stack/UserSpaceStackTest.kt
 
 其余与 358 相同。
 

@@ -50,14 +50,23 @@ class AudioLatencyTuningTest {
         assertTrue("垫底 +650ms" in tuning.toString())
     }
 
-    /** 4.x 有线开着分流：垫底 1400ms（起播 1480ms、目标 1500ms），媒体再加宽突发上限 2500ms（上限 4200ms）。 */
+    /** 4.x 有线：垫底 650ms（起播 730ms、目标 750ms），媒体再加宽突发上限 2500ms（上限 3450ms）。 */
     @Test
-    fun splitCushionOnLegacyWiredRaisesEveryThresholdAndKeepsHeadroom() {
-        val tuning = AudioTuning(trackMillis = 60).withCushion(1_400).withMaxCushion(2_500)
-        assertEquals(71_040, tuning.startFrames(48_000), "起播 80 + 1400ms")
-        assertEquals(72_000, tuning.targetFrames(48_000), "削峰目标 100 + 1400ms")
-        assertEquals(201_600, tuning.maxFrames(48_000), "上限 300 + 1400 + 2500ms")
-        assertTrue("垫底 +1400ms" in tuning.toString())
+    fun legacyWiredCushionRaisesEveryThresholdAndKeepsHeadroom() {
+        val tuning = AudioTuning(trackMillis = 60).withCushion(650).withMaxCushion(2_500)
+        assertEquals(35_040, tuning.startFrames(48_000), "起播 80 + 650ms")
+        assertEquals(36_000, tuning.targetFrames(48_000), "削峰目标 100 + 650ms")
+        assertEquals(165_600, tuning.maxFrames(48_000), "上限 300 + 650 + 2500ms")
+        assertTrue("垫底 +650ms" in tuning.toString())
+    }
+
+    /** 接连放空自适应加厚到顶（650 + 600 = 1250ms）：起播 1330ms、目标 1350ms，媒体上限 300 + 1250 + 2500ms。 */
+    @Test
+    fun starveGrowthOnLegacyWiredReachesOneAndAQuarterSeconds() {
+        val tuning = AudioTuning(trackMillis = 60).withCushion(650 + 600).withMaxCushion(2_500)
+        assertEquals(63_840, tuning.startFrames(48_000), "起播 80 + 1250ms")
+        assertEquals(64_800, tuning.targetFrames(48_000), "削峰目标 100 + 1250ms")
+        assertEquals(194_400, tuning.maxFrames(48_000), "上限 300 + 1250 + 2500ms")
     }
 
     @Test

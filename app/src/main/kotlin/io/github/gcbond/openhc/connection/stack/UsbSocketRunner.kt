@@ -507,6 +507,13 @@ class UsbSocketRunner(
                 continue
             }
             val remote = TcpTuple.formatAddress(connection.tuple.remoteAddress)
+            // 窗口缩放因子：手机 SYN 带窗口缩放选项时是 6（64 字节为单位，1MB 缓冲通告成 16384），不带就是 0
+            //（64KB 封顶）。手机→车机吞吐够不够、分流断音和窗口有没有关系，从这条日志能看出来。
+            val windowScale = connection.receiveWindowScale
+            options.log(
+                "${listener.channel.label}：接受连接（来自 $remote），本机接收窗口缩放因子 $windowScale" +
+                    if (windowScale > 0) "（×${1 shl windowScale}）" else "（不缩放）",
+            )
             execute(session.onAccepted(listener.acceptId, remote, nowMillis))
         }
 

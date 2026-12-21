@@ -69,16 +69,9 @@ internal class AudioOutput(
     private val prefs = AudioPreferences(app)
     private val tuning: AudioTuning = prefs.playbackTuning()
 
-    /** 这次连接有没有向手机声明多声道分流（导航单独一路）：连接开始时读一次，和缓冲参数一起定死。 */
-    private val multiBus: Boolean = prefs.multiBus
-
     /** 安卓 5 以前的有线连接给媒体、导航多垫的毫秒数；0 表示不垫（见 [LEGACY_WIRED_CUSHION_MILLIS]）。 */
     private val legacyWiredCushionMillis: Int =
         if (!wireless && Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) LEGACY_WIRED_CUSHION_MILLIS else 0
-
-    /** 分流开着时老车机有线再多垫的毫秒数；0 表示不多垫（见 [LEGACY_WIRED_SPLIT_EXTRA_CUSHION_MILLIS]）。 */
-    private val splitExtraCushionMillis: Int =
-        if (multiBus && legacyWiredCushionMillis > 0) LEGACY_WIRED_SPLIT_EXTRA_CUSHION_MILLIS else 0
 
     /** 抓包到第一次有音频回调时才建（没声明扬声器、手机没要声音的连接不用开线程和文件）。 */
     private var capture: AudioCapture? = null
@@ -524,14 +517,14 @@ internal class AudioOutput(
         val audioish = usage == AudioUsage.MEDIA || usage == AudioUsage.NAVIGATION
         // 安卓 5 以前的老车机有线也垫：那几年的 CPU 弱、Dalvik GC 停顿长，80ms 起播撑不住几十毫秒的停顿，
         // 音乐就断断续续。2026-12 实车日志（4.2.2 有线、听音乐）：手机切应用、开音乐那阵子供数一顿一顿
-        //（成段断 300～500ms）；垫 250ms 后 2 分钟里仍放空 16 次，垫 350ms 仍扛不住导航播报时的暂停。
-        // 现在垫 650ms（起播门槛约 730ms），开着分流时再多垫 750ms（合计 1400ms，扛每句播报开始时手机
-        // 暂停供数约 1 秒）；播放器接连放空还会自适应再加厚（AudioPlayer.growAfterStarve，最多 +400ms）。
-        // 代价是看视频时音画差约 0.7～1.9 秒（音乐场景优先）。
+        //（成段断 300～500ms）；垫 250ms 后 2 分钟里仍放空 16 次。现在垫 650ms（起播门槛约 730ms）。
+        // 分流开着时手机在播报开始那阵停供、播完约 2 倍速补发，根子在车机 TCP 接收窗口太小（64KB、不缩放，
+        // 两路 PCM 加视频顶到上限，见 TcpConnection.WINDOW_SCALE，v360 修）；不再因此多垫。万一还断，播放器
+        // 接连放空会自动加厚（AudioPlayer.growAfterStarve，最多 +600ms）。代价是看视频时声音比画面晚约 0.8～1.4 秒。
         val legacyCushion = legacyWiredCushionMillis > 0 && audioish
         val cushion = when {
             wireless && !videoThin && audioish -> WIRELESS_CUSHION_MILLIS
-            legacyCushion -> legacyWiredCushionMillis + splitExtraCushionMillis
+            legacyCushion -> legacyWiredCushionMillis
             else -> 0
         }
         val cushioned = if (cushion > 0) tuning.withCushion(cushion) else tuning
@@ -583,14 +576,10 @@ internal class AudioOutput(
         const val WIRELESS_CUSHION_MILLIS = 300
 
         /** 安卓 5 以前的老车机有线也垫的毫秒数：那几年的 CPU 弱、GC 停顿长，80ms 起播扛不住。
-         *  实车 4.2.2 上 250ms 仍会反复放空（2 分钟 16 次），350ms 仍扛不住导航播报时手机暂停供数。 */
+         *  实车 4.2.2 上 250ms 仍会反复放空（2 分钟 16 次）。2026-12 v359 曾为分流时的播报暂停垫到 1400ms，
+         *  车主嫌声音比画面晚约 1.5 秒不接受；v360 用 TCP 窗口缩放（TcpConnection.WINDOW_SCALE）从根上解，
+         *  垫底回到 650ms，扛不住的由放空自适应（最多 +600ms）兜底。 */
         const val LEGACY_WIRED_CUSHION_MILLIS = 650
-
-        /** 多声道分流开着时，安卓 5 以前的老车机有线再多垫的毫秒数（和 [LEGACY_WIRED_CUSHION_MILLIS] 合计 1400ms）：
-         *  2026-12 实车（v337，分流开、垫 350ms）日志里，每句导航播报开始时手机停供音乐 0.8～1.1 秒、
-         *  停供导航 0.8～1.2 秒，之后以约 2 倍速补发；垫 350ms 时媒体、导航每句都放空。垫到 1400ms 后稳态约 1.57 秒
-         *  （含音轨 72ms）能扛过这些暂停，更长的由放空自适应（最多 +400ms）兜底。分流关着时手机不暂停，仍垫 650ms。 */
-        const val LEGACY_WIRED_SPLIT_EXTRA_CUSHION_MILLIS = 750
 
         /** 安卓 5 以前老车机有线的媒体突发上限加宽（毫秒）：手机暂停后补发可到约 2.3 秒（2026-12 实车实测），
          *  加宽后整段都播出来，不再从最旧丢掉一大截；稳态削峰会把多出来的延迟慢慢压回去。 */

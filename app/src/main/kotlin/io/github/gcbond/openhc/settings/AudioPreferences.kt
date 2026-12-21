@@ -42,7 +42,8 @@ class AudioPreferences(context: Context) {
      * 导航和音乐分开送（多声道分流）：向手机声明多音频总线，导航播报单独一路、走车机的导航声道；车机这边按导航用途
      * 要「短暂、压低别人」的焦点，并把它当成自己引起的，不压低音乐。默认开（2026-12 实车日志：开着时导航播报期间
      * 车机这边从没压低过音乐、也没让手机压低）。关着时手机把导航混进音乐一路送、播报时自己压低音乐。
-     * 开着时手机在每句播报开始那阵会暂停给音乐、导航供数约 1 秒（见 AudioOutput 的垫底加厚与突发上限）。
+     * 开着时手机在播报开始那阵停供、播完约 2 倍速补发，v360 起靠车机 TCP 窗口缩放解决（见 TcpConnection.WINDOW_SCALE），
+     * 不再多垫缓冲。
      */
     var multiBus: Boolean
         get() = prefs.getBoolean(KEY_MULTI_BUS, true)

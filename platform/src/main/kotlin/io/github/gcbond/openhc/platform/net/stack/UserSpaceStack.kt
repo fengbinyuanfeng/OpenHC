@@ -47,8 +47,8 @@ class UserSpaceStack(
     class Options(
         /** 一条连接发送缓冲的默认大小。 */
         val sendBufferBytes: Int = 64 * 1024,
-        /** 一条连接接收缓冲的默认大小。 */
-        val receiveBufferBytes: Int = 64 * 1024,
+        /** 一条连接接收缓冲的默认大小，也是通告窗口的上限（按 [TcpConnection.WINDOW_SCALE] 缩放通告）。 */
+        val receiveBufferBytes: Int = 1024 * 1024,
         /** 本机通告的 MSS。 */
         val mss: Int = 1460,
         /** 最多同时存在的连接数（防止手机开太多把内存吃光）。 */
@@ -350,7 +350,9 @@ class UserSpaceStack(
 
     /** 构造一个完整的 IPv4+TCP 包。 */
     private fun buildTcpPacket(tuple: TcpTuple, segment: TcpConnection.OutgoingSegment): ByteArray? {
-        val headerLength = if (segment.flags and TcpHeader.FLAG_SYN != 0) 28 else 20
+        val syn = segment.flags and TcpHeader.FLAG_SYN != 0
+        val scale = connections[tuple]?.receiveWindowScale ?: 0
+        val headerLength = if (syn) 28 else 20
         val totalLength = headerLength + segment.payloadLength
         val packet = ByteArray(Ipv4.MIN_HEADER_LENGTH + totalLength)
         // IPv4 的总长度字段是「头 + 载荷」，不是只有载荷。
@@ -367,9 +369,10 @@ class UserSpaceStack(
             seq = segment.seq,
             ack = segment.ack,
             flags = segment.flags,
-            window = receiveWindowFor(tuple),
-            mss = if (segment.flags and TcpHeader.FLAG_SYN != 0) options.mss else 0,
-            windowScale = if (segment.flags and TcpHeader.FLAG_SYN != 0) 0 else -1,
+            // RFC 7323：SYN / SYN+ACK 自己的窗口字段不缩放（选项里带因子），其余包按因子右移。
+            window = receiveWindowFor(tuple, if (syn) 0 else scale),
+            mss = if (syn) options.mss else 0,
+            windowScale = if (syn) scale else -1,
         )
         if (segment.payloadLength > 0) {
             System.arraycopy(segment.payload, 0, packet, tcpOffset + headerLength, segment.payloadLength)
@@ -379,12 +382,16 @@ class UserSpaceStack(
         return packet
     }
 
-    /** 这条连接该通告的接收窗口。 */
-    private fun receiveWindowFor(tuple: TcpTuple): Int {
-        val connection = connections[tuple] ?: return options.receiveBufferBytes
+    /** 这条连接该通告的接收窗口字段：缓冲剩余空间右移 [scale] 位（对端按协商好的因子左移回来）。 */
+    private fun receiveWindowFor(tuple: TcpTuple, scale: Int): Int {
+        val connection = connections[tuple]
         // 通告剩余空间：缓冲总大小减去已收到未取走的数据。
-        val used = connection.bufferedForWindow()
-        return (options.receiveBufferBytes - used).coerceIn(0, 65535)
+        val available = if (connection == null) {
+            options.receiveBufferBytes
+        } else {
+            options.receiveBufferBytes - connection.bufferedForWindow()
+        }
+        return (available.coerceAtLeast(0) ushr scale).coerceIn(0, 65535)
     }
 
     /** 发一个 RST。 */

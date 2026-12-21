@@ -239,6 +239,61 @@ class UserSpaceStackTest {
         assertChecksumsValid(out[0])
     }
 
+    // ---------------------------------------------------------------- 窗口缩放（RFC 7323）
+
+    @Test
+    fun `握手时通告窗口缩放，之后的 ACK 窗口字段按缩放放大`() {
+        // 默认接收缓冲 1MB：不缩放时 16 位窗口字段最多 65535，手机在途数据被卡在 64KB。
+        val stack = UserSpaceStack(carIp)
+        stack.listenTcp(8000)
+
+        val syn = tcpPacket(50000, 8000, 1000, 0, TcpHeader.FLAG_SYN, mss = 1460)
+        stack.onIpv4Packet(syn, 0, syn.size, 0)
+        val synAckPacket = stack.takeOutboundPackets().single()
+        val synAck = parse(synAckPacket)
+        assertEquals(TcpConnection.WINDOW_SCALE, synAck.header.windowScale, "SYN+ACK 带本机的窗口缩放因子")
+        assertEquals(65535, synAck.header.window, "SYN+ACK 自己的窗口字段不缩放")
+        assertChecksumsValid(synAckPacket)
+
+        val ack = tcpPacket(50000, 8000, 1001, synAck.header.seq + 1, TcpHeader.FLAG_ACK)
+        stack.onIpv4Packet(ack, 0, ack.size, 10)
+        assertNotNull(stack.acceptTcp())
+        assertTrue(stack.takeOutboundPackets().isEmpty())
+
+        val data = ByteArray(10)
+        val packet = tcpPacket(50000, 8000, 1001, 1001, TcpHeader.FLAG_ACK, data)
+        stack.onIpv4Packet(packet, 0, packet.size, 20)
+        val replyPacket = stack.takeOutboundPackets().single()
+        val reply = parse(replyPacket)
+        assertTrue(reply.header.ackFlag)
+        assertEquals(1011, reply.header.ack)
+        assertEquals(1 shl 20, reply.header.window shl TcpConnection.WINDOW_SCALE, "16384×64 = 1MB 在途")
+        assertChecksumsValid(replyPacket)
+    }
+
+    @Test
+    fun `对端 SYN 不带窗口缩放时窗口字段封顶 65535`() {
+        val stack = UserSpaceStack(carIp)
+        stack.listenTcp(8000)
+
+        val syn = tcpPacket(50000, 8000, 1000, 0, TcpHeader.FLAG_SYN) // 不带选项
+        stack.onIpv4Packet(syn, 0, syn.size, 0)
+        val synAck = parse(stack.takeOutboundPackets().single())
+        assertEquals(0, synAck.header.windowScale, "对端没带选项，本机因子为 0")
+
+        val ack = tcpPacket(50000, 8000, 1001, synAck.header.seq + 1, TcpHeader.FLAG_ACK)
+        stack.onIpv4Packet(ack, 0, ack.size, 10)
+        assertNotNull(stack.acceptTcp())
+        stack.takeOutboundPackets()
+
+        val data = ByteArray(10)
+        val packet = tcpPacket(50000, 8000, 1001, 1001, TcpHeader.FLAG_ACK, data)
+        stack.onIpv4Packet(packet, 0, packet.size, 20)
+        val reply = parse(stack.takeOutboundPackets().single())
+        assertEquals(65535, reply.header.window, "不缩放时 16 位窗口字段封顶 65535（仍是原来的 64KB）")
+        assertNull(reply.header.windowScale, "普通 ACK 不带选项")
+    }
+
     @Test
     fun `本机写数据后能发出合法包`() {
         val stack = newStack()

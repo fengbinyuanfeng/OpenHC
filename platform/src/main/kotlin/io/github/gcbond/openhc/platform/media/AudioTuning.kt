@@ -98,7 +98,7 @@ class AudioTuning(
     companion object {
         const val MAX_EXTRA_DELAY_MILLIS = 1_000
 
-        /** 垫底的上限：由连接方式决定（不归设置管），4.x 老车机有线开着分流时到 1400ms。 */
+        /** 垫底的上限：由连接方式决定（不归设置管）；4.x 老车机有线垫 650ms，放空自适应加厚后到 1250ms。 */
         const val MAX_CUSHION_MILLIS = 2_000
 
         /** 毫秒换算成帧（向下取整，至少 1 帧）。 */

@@ -424,6 +424,51 @@ class TcpConnectionTest {
         assertEquals(5001, ack.ack)
     }
 
+    // ---------------------------------------------------------------- 窗口缩放（RFC 7323）
+
+    @Test
+    fun `对端 SYN 带窗口缩放时本机也通告窗口缩放`() {
+        val connection = newConnection()
+        connection.listen()
+        val (syn, len) = synWithMss(seq = 5000)
+        connection.onSegment(syn, 0, len, 0)
+        assertEquals(TcpConnection.WINDOW_SCALE, connection.receiveWindowScale, "双方都带选项才缩放")
+    }
+
+    @Test
+    fun `对端 SYN 没带窗口缩放时本机不缩放`() {
+        val connection = newConnection()
+        connection.listen()
+        val (syn, len) = segment(seq = 5000, ack = 0, flags = TcpHeader.FLAG_SYN)
+        connection.onSegment(syn, 0, len, 0)
+        assertEquals(0, connection.receiveWindowScale, "对端没带，按不缩放的 64KB 窗口")
+    }
+
+    @Test
+    fun `主动连接的 SYN 先通告窗口缩放，对端带就保持、不带就退回`() {
+        val connection = newConnection()
+        connection.listen()
+        connection.connect(nowMillis = 0)
+        assertEquals(TcpConnection.WINDOW_SCALE, connection.receiveWindowScale, "SYN 里先通告")
+        connection.takeOutgoing()
+
+        val withScale = ByteArray(28)
+        TcpHeader.write(
+            withScale, 0, remotePort, localPort, 5000, 1001,
+            TcpHeader.FLAG_SYN or TcpHeader.FLAG_ACK, 8192, mss = 1460, windowScale = 7,
+        )
+        connection.onSegment(withScale, 0, withScale.size, 10)
+        assertEquals(TcpConnection.WINDOW_SCALE, connection.receiveWindowScale, "对端 SYN+ACK 也带，保持缩放")
+
+        val plain = newConnection()
+        plain.listen()
+        plain.connect(nowMillis = 0)
+        plain.takeOutgoing()
+        val (noScale, len) = segment(seq = 5000, ack = 1001, flags = TcpHeader.FLAG_SYN or TcpHeader.FLAG_ACK)
+        plain.onSegment(noScale, 0, len, 10)
+        assertEquals(0, plain.receiveWindowScale, "对端 SYN+ACK 没带，退回不缩放")
+    }
+
     @Test
     fun `RST 直接结束连接`() {
         val connection = established()

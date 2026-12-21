@@ -90,7 +90,8 @@ class TcpConnection(
 
     class Options(
         val sendBufferBytes: Int = 64 * 1024,
-        val receiveBufferBytes: Int = 64 * 1024,
+        /** 接收缓冲大小，也是通告窗口的上限（按 [receiveWindowScale] 缩放后通告）。 */
+        val receiveBufferBytes: Int = 1024 * 1024,
         /** 本机通告的 MSS。以太网 MTU 1500 - IP 20 - TCP 20 = 1460。 */
         val mss: Int = 1460,
         val initialRtoMillis: Long = 1_000,
@@ -111,6 +112,13 @@ class TcpConnection(
 
     /** 对方通告的窗口缩放因子。 */
     private var sendWindowScale: Int = 0
+
+    /**
+     * 本机通告的接收窗口缩放因子（RFC 7323）：SYN / SYN+ACK 选项里的右移位数。
+     * 对端 SYN 没带这个选项（或主动连接时对端 SYN+ACK 没带）就是 0，窗口字段不缩放。
+     */
+    var receiveWindowScale: Int = 0
+        private set
 
     /** 对端最大段长。 */
     private var sendMss: Int = options.mss
@@ -178,6 +186,8 @@ class TcpConnection(
         check(state == TcpState.LISTEN) { "只能从 LISTEN 开始" }
         sendBuffer.reset(iss)
         receiveBuffer.reset(0)
+        // SYN 里通告窗口缩放；对端 SYN+ACK 没带这个选项的话在 onSynSent 里退回 0。
+        receiveWindowScale = WINDOW_SCALE
         state = TcpState.SYN_SENT
         val seq = sendBuffer.nxt
         // SYN 占一个序号。
@@ -285,6 +295,8 @@ class TcpConnection(
         }
         receiveBuffer.reset(header.seq + 1)
         adoptPeerParameters(header)
+        // 窗口缩放只有双方都带选项才生效（RFC 7323）：对方 SYN 没带我方就不缩。
+        receiveWindowScale = if (header.windowScale != null) WINDOW_SCALE else 0
         state = TcpState.SYN_RECEIVED
         listenedPassively = true
         // SYN+ACK 的序号用我们的 iss（sendBuffer.nxt 就是 iss），占一个序号。
@@ -308,6 +320,7 @@ class TcpConnection(
             sendBuffer.acknowledge(header.ack)
             receiveBuffer.reset(header.seq + 1)
             adoptPeerParameters(header)
+            receiveWindowScale = if (header.windowScale != null) WINDOW_SCALE else 0
             enterEstablished(now)
             emitAck()
             if (closeRequested) sendFin(now)
@@ -630,6 +643,15 @@ class TcpConnection(
 
         /** 能接受的最小 MSS。 */
         const val MIN_MSS = 536
+
+        /**
+         * 本机通告的接收窗口缩放因子（RFC 7323，右移 6 位 → 窗口字段以 64 字节为单位）。
+         *
+         * 接收缓冲 1MB 通告成 16384，对端可同时有 1MB 在途。原先 64KB、不缩放的窗口在 USB 网卡上（往返约 0.2 秒）
+         * 把手机→车机的吞吐压在 0.3MB/s 上下：音乐单路加视频刚好够，多声道分流后两路 PCM（约 0.4MB/s）再加视频
+         * 就顶到上限，手机音频发送在导航播报那阵被窗口卡住——播报时断音、播完约 2 倍速补发（12-09 实车日志）。
+         */
+        const val WINDOW_SCALE = 6
 
         /** 对方没报 MSS 时的默认值（RFC 1122 要求至少 536）。 */
         const val DEFAULT_MSS = 536
