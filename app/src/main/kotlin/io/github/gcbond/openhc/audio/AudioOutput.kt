@@ -359,9 +359,23 @@ internal class AudioOutput(
                 DiagnosticLog.log(
                     TAG,
                     "[$attemptId] 已连续 ${AudioStallWatch.SILENCE_MILLIS / 1000} 秒以上没有新声音包（画面和连接正常），" +
-                        "自动重发音频 SETUP，让手机重新推流",
+                        "自动重发音频 SETUP 并通知手机重新切音频输出",
                 )
                 retryAudio()
+                // 实车出现过：推流中途手机停发媒体包且焦点没放弃，重发 SETUP 手机也不回（已进入推流态忽略重复 SETUP）。
+                // 给手机发一次「暂时失去焦点→拿回焦点」，触发它的音频路由把媒体重新切到 HiCar。
+                try {
+                    tellPhone(CarAudioFocus.LOST_TRANSIENT)
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        try {
+                            if (!synchronized(lock) { closed }) tellPhone(CarAudioFocus.GAINED)
+                        } catch (t: Throwable) {
+                            DiagnosticLog.log(TAG, "[$attemptId] 声音恢复焦点通知失败：$t")
+                        }
+                    }, STALL_FOCUS_NUDGE_GAP_MILLIS)
+                } catch (t: Throwable) {
+                    DiagnosticLog.log(TAG, "[$attemptId] 通知手机切换音频焦点失败：$t")
+                }
             }
             if (stallWatch.shouldWarn(now)) {
                 DiagnosticLog.log(TAG, "[$attemptId] 自动重发后仍没有声音，弹提示让用户在手机上处理")
@@ -590,6 +604,9 @@ internal class AudioOutput(
 
         /** 停送监测多久查一次（毫秒）。 */
         private const val STALL_CHECK_EVERY_MILLIS = 5_000L
+
+        /** 声音停送自救时「暂时失去焦点」到「拿回焦点」之间的间隔（毫秒）。 */
+        private const val STALL_FOCUS_NUDGE_GAP_MILLIS = 800L
 
         /** 每这么多轮停送检查记一次各路声音的周期快照（6 轮 ≈ 半分钟）。 */
         private const val PERIODIC_STATS_EVERY = 6L

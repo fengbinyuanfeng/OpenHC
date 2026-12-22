@@ -1153,7 +1153,11 @@ class WirelessController(
         val runner: SocketRunner = SocketRunner(
             bridge,
             { event -> onProtocolEvent(this, event) },
-            SocketRunner.Options(threadName = "OpenHC-Wireless-$id", log = { AppLog.i(TAG, "[$id] 执行器：$it") }),
+            SocketRunner.Options(
+                threadName = "OpenHC-Wireless-$id",
+                // 用 DiagLog 落盘：执行器异常（含协议线程意外结束）只写 logcat 的话，车机导出的诊断文件里看不到根因。
+                log = { io.github.gcbond.openhc.platform.compat.DiagLog.i(TAG, "[$id] 执行器：$it") },
+            ),
         )
         init {
             mic.attach { bytes, done ->
@@ -1403,6 +1407,10 @@ class WirelessController(
         if (current.finished) return
         current.runner.failure?.let { failure ->
             AppLog.e(TAG, "第 ${current.id} 次无线连接的执行器意外结束", failure)
+            DiagnosticLog.appendAlways(
+                TAG,
+                "第 ${current.id} 次无线连接的执行器意外结束堆栈：\n" + android.util.Log.getStackTraceString(failure),
+            )
             current.causes.onFailure("执行器意外结束：${failure.javaClass.simpleName}：${failure.message}")
         }
         if (current.tearingDown) {

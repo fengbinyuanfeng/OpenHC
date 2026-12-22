@@ -414,6 +414,48 @@ class SocketRunnerTest {
         assertTrue(runner.isTerminated)
     }
 
+    /** 挂断收尾时同一批先关监听再发 Ended：监听关闭不能打断 Ended 送达，正常结束 failure 必须为空。 */
+    @Test
+    fun closingListenerBeforeEndedEventStillDeliversEndedWithoutFailure() {
+        val session = ScriptedSession()
+        val port = Box<Int>()
+        session.onStart = { listOf(SessionAction.Listen(1, SessionChannel.CONTROL, "127.0.0.1", 0, 2)) }
+        session.onListen = { _, p ->
+            port.set(p)
+            listOf(SessionAction.Close(1), SessionEvent.Ended(EndReason.LocalStop))
+        }
+        val runner = runner(session)
+        assertTrue(runner.awaitTermination(5_000))
+        assertNull(runner.failure)
+        assertTrue(events.any { it is SessionEvent.Ended }, "Ended 必须送达上层")
+        // 结束之后上层再调 close() 收尾也不能抛异常。
+        runner.close()
+        assertTrue(runner.isTerminated)
+    }
+
+    @Test
+    fun closingConnectionListenerAndRunnerRepeatedlyDoesNotFail() {
+        val session = ScriptedSession()
+        val port = Box<Int>()
+        session.onStart = { listOf(SessionAction.Listen(1, SessionChannel.CONTROL, "127.0.0.1", 0, 2)) }
+        session.onListen = { _, p ->
+            port.set(p)
+            emptyList()
+        }
+        session.onAccept = { id, _ ->
+            listOf(SessionAction.Close(id), SessionAction.Close(1), SessionEvent.Ended(EndReason.LocalStop))
+        }
+        val runner = runner(session)
+        Socket("127.0.0.1", port.get()).use {
+            assertTrue(runner.awaitTermination(5_000))
+        }
+        assertNull(runner.failure)
+        assertTrue(events.any { it is SessionEvent.Ended })
+        runner.close()
+        runner.close()
+        assertTrue(runner.isTerminated)
+    }
+
     private companion object {
         val COUNTER = AtomicInteger()
     }

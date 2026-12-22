@@ -498,6 +498,27 @@ class AudioFocusPolicyTest {
     }
 
     @Test
+    fun activeCallIgnoresExternalTransientFocusLossButStillReleasesOnPermanentLoss() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.callStateChanged(AudioFocusPolicy.CallPhase.ACTIVE, 0), 0)
+        assertEquals(emptyList(), policy.focusChanged(call, Change.LOSS_TRANSIENT, 1_000))
+        assertEquals(emptyList(), policy.focusChanged(call, Change.LOSS_TRANSIENT, 5_000))
+        assertEquals(emptyList(), policy.focusChanged(call, Change.GAIN, 11_000), "没静音过，焦点回来时也不用改音量")
+        assertEquals(
+            listOf<Command>(Command.Volume(call, Level.MUTED), Command.Abandon(call)),
+            policy.focusChanged(call, Change.LOSS, 12_000),
+            "长期被抢走照常静音并放弃",
+        )
+    }
+
+    @Test
+    fun ringingCallStillMutesOnTransientFocusLoss() {
+        val policy = AudioFocusPolicy(systemDucks = true)
+        policy.granted(policy.callStateChanged(AudioFocusPolicy.CallPhase.RINGING, 0), 0)
+        assertEquals(listOf<Command>(Command.Volume(call, Level.MUTED)), policy.focusChanged(call, Change.LOSS_TRANSIENT, 1_000))
+    }
+
+    @Test
     fun theVoiceAssistantDucksMediaUntilIdleOrExpiry() {
         val policy = AudioFocusPolicy(systemDucks = true)
         policy.granted(policy.phoneRequested(media, 0), 0)

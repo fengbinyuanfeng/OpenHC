@@ -107,7 +107,13 @@ class SocketRunner(
         val closed = AtomicBoolean(false)
 
         fun close() {
-            if (closed.compareAndSet(false, true)) closeSocket()
+            if (closed.compareAndSet(false, true)) {
+                try {
+                    closeSocket()
+                } catch (t: Throwable) {
+                    // 关资源出错不能把收尾流程打断，更不能盖住真正的结束事件。
+                }
+            }
         }
 
         protected abstract fun closeSocket()
@@ -223,10 +229,22 @@ class SocketRunner(
             }
         } catch (t: Throwable) {
             failure = t
-            options.log("协议线程意外结束：${describe(t)}")
+            try {
+                options.log("协议线程意外结束：${describe(t)}")
+            } catch (ignored: Throwable) {
+            }
         } finally {
-            closeEverything()
-            joinThreads()
+            // 收尾每一步各自兜底：任何一步抛出去都会让后面几步和 terminated.countDown() 跳过，
+            // 并把异常抛到未捕获异常处理器里杀掉整个进程（安卓 4.2.2 上 ServerSocket.close 曾在这里崩掉）。
+            try {
+                closeEverything()
+            } catch (t: Throwable) {
+                if (failure == null) failure = t
+            }
+            try {
+                joinThreads()
+            } catch (t: Throwable) {
+            }
             terminated.countDown()
         }
     }
@@ -289,8 +307,8 @@ class SocketRunner(
     private fun deliver(event: SessionEvent) {
         try {
             events(event)
-        } catch (e: Exception) {
-            options.log("事件回调抛出异常（${describe(e)}），已忽略")
+        } catch (t: Throwable) {
+            options.log("事件回调抛出异常（${describe(t)}），已忽略")
         }
     }
 
@@ -585,16 +603,27 @@ class SocketRunner(
 
         fun describe(e: Throwable): String = e.javaClass.simpleName + (e.message?.let { "：$it" } ?: "")
 
-        fun closeQuietly(closeable: Closeable) {
+        // 不能收 Closeable：安卓 4.2.2（API 17）上 ServerSocket / Socket 还没实现 java.io.Closeable（API 19 才加），
+        // 传进去在运行时接口强转就抛 ClassCastException，桌面 JVM 单测测不出来。按具体类型重载直接调 close()。
+        fun closeQuietly(server: ServerSocket) {
             try {
-                closeable.close()
-            } catch (e: IOException) {
-                // 关闭时的错误没有意义。
+                server.close()
+            } catch (t: Throwable) {
+            }
+        }
+
+        fun closeQuietly(socket: Socket) {
+            try {
+                socket.close()
+            } catch (t: Throwable) {
             }
         }
 
         fun closeQuietly(socket: DatagramSocket) {
-            socket.close()
+            try {
+                socket.close()
+            } catch (t: Throwable) {
+            }
         }
     }
 }

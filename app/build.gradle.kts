@@ -263,7 +263,19 @@ android {
         //   Error）全部收住，出错写完整堆栈进诊断日志并给出状态提示，不再闪退；保证 busy 一定清掉。
         //   另外 UsbDeviceConnection#setInterface（API 21 才有）按版本判断后再调，接收器真插上车机时也不会因此崩。
         //   实车未验证；若仍有报错，导出诊断日志即可看到对应堆栈。
-        versionCode = 365
+        // 366：根据 v365 实车日志（19:46:00 挂断微信电话后闪退）修四处：
+        //   1) 挂断闪退根因：安卓 4.2.2（API 17）的 ServerSocket/Socket 还没实现 java.io.Closeable（API 19 才加），
+        //      SocketRunner 收尾把监听 socket 交给 closeQuietly(Closeable) 时运行时强转抛 ClassCastException；
+        //      第一次被协议线程接住后，finally 里 closeEverything() 对剩下的监听又抛一次，线程未捕获异常直接带走进程。
+        //      改为按 ServerSocket/Socket/DatagramSocket 具体类型重载 closeQuietly、Resource.close 与 runLoop 收尾
+        //      每步各自 catch Throwable、terminated.countDown() 保证执行。实车已复现确认。
+        //   2) 微信通话中被车机其他应用短暂抢焦点（AUDIOFOCUS_LOSS_TRANSIENT 两次，第二次约 11 秒）把通话静音：
+        //      通话进行中（CallPhase.ACTIVE）忽略外部 LOSS_TRANSIENT 的本地静音，LOSS（长期抢走）照旧放弃。
+        //   3) 音乐推流中途手机停发媒体包（19:44:21 起，画面正常、焦点未放弃），重发 SETUP 手机已进入推流态不回：
+        //      停送自救除重发 SETUP 外，再给手机发一次「暂时失去媒体焦点 → 800ms 后拿回焦点」，促使手机把音频切回 HiCar。
+        //   4) 无线执行器异常日志原来只写 logcat（AppLog），导出的诊断文件里看不到根因：改走 DiagLog 落盘，
+        //      执行器意外结束时把完整堆栈用 DiagnosticLog.appendAlways 写进诊断文件。
+        versionCode = 366
         versionName = "0.3.8-android4"
         // 方法数超过 64K，安卓 4.x 要用 MultiDex 分包（5.0 起系统自带）。
         multiDexEnabled = true

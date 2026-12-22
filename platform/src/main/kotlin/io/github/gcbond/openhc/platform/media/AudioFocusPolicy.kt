@@ -309,9 +309,13 @@ class AudioFocusPolicy(private val systemDucks: Boolean) {
                 if (media) tellPhone(PhoneChange.LOST, out)
             }
             Change.LOSS_TRANSIENT -> {
-                slot.state = State.LOST_TRANSIENT
-                setLevel(slot, Level.MUTED, out)
-                if (media) tellPhone(PhoneChange.LOST_TRANSIENT, out)
+                // 通话进行中车机上别的应用短暂抢焦点（实车微信通话中被抢走两次、一次 11 秒才还回来）不把通话静音：
+                // 手机还在照常推通话声音，本地一静音就是十几秒听不到对方说话。长期被抢走（LOSS）照旧静音放弃。
+                if (usage != AudioUsage.CALL || callPhase != CallPhase.ACTIVE) {
+                    slot.state = State.LOST_TRANSIENT
+                    setLevel(slot, Level.MUTED, out)
+                    if (media) tellPhone(PhoneChange.LOST_TRANSIENT, out)
+                }
             }
             Change.LOSS_TRANSIENT_CAN_DUCK -> {
                 slot.state = State.DUCKED
