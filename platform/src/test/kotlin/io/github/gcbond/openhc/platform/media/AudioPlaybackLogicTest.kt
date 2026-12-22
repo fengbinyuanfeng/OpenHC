@@ -76,6 +76,25 @@ class AudioPlaybackLogicTest {
     }
 
     @Test
+    fun resumeNowPlaysBeforeTheStartThresholdIsRefilled() {
+        // 手机停供一阵又重新供数（12-22 实车日志）：不等攒满起播门槛，攒到一点就直接接着放。
+        val queue = AudioJitterQueue(startFrames = 200, targetFrames = 300, maxFrames = 400)
+        queue.offer(chunk(200), 200)
+        assertNotNull(queue.take(0))
+        queue.onStarved()
+        queue.offer(chunk(50), 50)
+        assertNull(queue.take(0), "攒够门槛之前不放")
+        queue.resumeNow()
+        assertTrue(queue.isReleasing)
+        assertNotNull(queue.take(0), "提前起播：有多少放多少")
+        assertEquals(1, queue.starvations, "提前起播不算一次新的放空")
+        val closed = AudioJitterQueue(startFrames = 200, targetFrames = 300, maxFrames = 400)
+        closed.close()
+        closed.resumeNow()
+        assertFalse(closed.isReleasing, "关闭后不再起播")
+    }
+
+    @Test
     fun widenThickensAllThresholdsAfterStarvation() {
         // 放空自适应：断过一次就更难断第二次。起播门槛、削峰目标、上限一起加高，
         // 加厚之后重新攒够更高的门槛才出声，积压也留得更多。

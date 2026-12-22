@@ -38,11 +38,14 @@ import io.github.gcbond.openhc.platform.media.AudioUsage
 import io.github.gcbond.openhc.platform.media.DecoderCatalog
 import io.github.gcbond.openhc.platform.bluetooth.BluetoothStatus
 import io.github.gcbond.openhc.platform.net.VpnConsent
+import io.github.gcbond.openhc.platform.usbbt.UsbBtDongles
+import io.github.gcbond.openhc.usb.UsbBluetooth
 import io.github.gcbond.openhc.settings.AppLog
 import io.github.gcbond.openhc.settings.AppSettings
 import io.github.gcbond.openhc.settings.AudioPreferences
 import io.github.gcbond.openhc.settings.AutoConnectMode
 import io.github.gcbond.openhc.settings.ClarityPreferences
+import io.github.gcbond.openhc.settings.DiagnosticLog
 import io.github.gcbond.openhc.settings.MediaKeyPreferences
 import io.github.gcbond.openhc.settings.PcmPhoneRecord
 import io.github.gcbond.openhc.settings.VideoPreferences
@@ -54,6 +57,7 @@ import io.github.gcbond.openhc.startup.BootOutcome
 import io.github.gcbond.openhc.startup.BootRecord
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.BootStartPolicy
+import io.github.gcbond.openhc.wireless.PairedPhone
 import io.github.gcbond.openhc.wireless.PairedPhones
 import io.github.gcbond.openhc.wireless.PhoneLabel
 import io.github.gcbond.openhc.wireless.WirelessNetworkPlan
@@ -539,6 +543,9 @@ internal class SettingsView(context: Context) : ScrollView(context) {
             rebuild()
         }
 
+        // 使用外置蓝牙（USB 蓝牙接收器）。
+        rows += externalBluetoothRow(settings, rebuild)
+
         // 车机蓝牙地址。
         rows += bluetoothAddressRow(settings, systemBluetoothAddress, onReadCandidates, rebuild)
 
@@ -817,6 +824,233 @@ internal class SettingsView(context: Context) : ScrollView(context) {
         return inner
     }
 
+    /**
+     * 外置蓝牙模式下的「车机蓝牙地址」行：只读。
+     *
+     * 地址由 USB 接收器自己提供（读自它的 BD_ADDR），不需要手填，也没法手填——
+     * 手填的地址是给系统蓝牙那条路兜底的（安卓 6 起普通应用读不到本机地址）。
+     */
+    private fun externalBluetoothAddressRow(dongleAddress: String?): View {
+        val inner = context.column()
+        inner.addView(
+            context.column().apply {
+                addView(context.textView(context.getString(R.string.settings_bt_external), sizeSp = 15f))
+                addView(
+                    context.textView(
+                        dongleAddress ?: context.getString(R.string.settings_bt_external_missing),
+                        sizeSp = 14f,
+                        color = if (dongleAddress == null) Palette.Warn else Palette.Text,
+                    ).apply { setPadding(0, context.dp(2f), 0, 0) },
+                )
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        inner.addView(
+            context.textView(context.getString(R.string.settings_bt_external_hint), sizeSp = 12f, color = Palette.Muted).apply {
+                setPadding(0, context.dp(4f), 0, 0)
+            },
+        )
+        return inner.apply { rowPadding(context) }
+    }
+
+    /**
+     * 「使用外置蓝牙」：打开后蓝牙监听和二维码里的地址都走 USB 蓝牙接收器，不再碰车机的系统蓝牙。
+     *
+     * 开着时展开一块状态面板：卡在哪一步、认到的是哪颗芯片、分到的蓝牙地址是多少（手机要连的就是它）。
+     */
+    private fun externalBluetoothRow(settings: AppSettings, rebuild: () -> Unit): View {
+        val enabled = settings.externalBluetooth
+        val outer = context.column()
+        outer.addView(
+            switchRow(
+                context = context,
+                title = context.getString(R.string.settings_usbbt),
+                description = context.getString(
+                    if (enabled) R.string.settings_usbbt_hint_on else R.string.settings_usbbt_hint_off,
+                ),
+                checked = enabled,
+            ) { value ->
+                runUsbBtGuarded(rebuild) {
+                    settings.externalBluetooth = value
+                    // 内置和外置是两颗控制器，旧通道记下的手机地址 / 配对关系切过去就不作数了，先清掉再连。
+                    UsbBluetooth.forgetSavedConnections(context)
+                    if (value) startExternalBluetooth(rebuild) else UsbBluetooth.stop()
+                    (context.applicationContext as? io.github.gcbond.openhc.OpenHcApp)?.wireless?.onExternalBluetoothChanged()
+                    rebuild()
+                }
+            },
+        )
+        if (!enabled) return outer
+
+        outer.addView(divider(context))
+        val detail = context.column()
+        detail.addView(detailNote(context, context.getString(R.string.settings_usbbt_note)))
+
+        // 状态：初始化中优先显示进度，否则显示当前状态（失败原因也在这句里）。
+        val status = if (UsbBluetooth.busy) context.getString(R.string.settings_usbbt_starting) else UsbBluetooth.status
+        val running = UsbBluetooth.isReady()
+        val ok = running && !UsbBluetooth.busy
+        detail.addView(infoLine(context.getString(R.string.settings_usbbt_status), status, warn = !ok))
+        if (!ok) {
+            // 说清楚现在的实际行为：开关开着但栈没起来时，蓝牙那段还是系统的，别让人以为已经切过去了。
+            detail.addView(
+                context.textView(context.getString(R.string.settings_usbbt_fallback), sizeSp = 12f, color = Palette.Muted).apply {
+                    setPadding(context.dp(14f), 0, context.dp(14f), context.dp(4f))
+                },
+            )
+        }
+
+        // 接收器：跑起来时用记下的那颗；没起来时现场找一遍，好让车主知道「插着但没认出来」还是「压根没插」。
+        val present = UsbBtDongles.find(context)
+        val device = UsbBluetooth.dongleText ?: present?.describe()
+        val count = UsbBtDongles.deviceCount(context)
+        val deviceText = device ?: if (count == 0) {
+            context.getString(R.string.settings_usbbt_no_dongle_empty)
+        } else {
+            context.getString(R.string.settings_usbbt_no_dongle_other, count)
+        }
+        detail.addView(infoLine(context.getString(R.string.settings_usbbt_device), deviceText, warn = device == null))
+        // 地址：只有跑起来才知道（Read_BD_ADDR 是初始化的一部分）。
+        detail.addView(
+            infoLine(
+                context.getString(R.string.settings_usbbt_address),
+                UsbBluetooth.bdAddress ?: context.getString(R.string.settings_usbbt_none),
+            ),
+        )
+        // 可被发现：手机要在蓝牙设置里手动配对，就得能搜到。
+        detail.addView(
+            switchRow(
+                context = context,
+                title = context.getString(R.string.settings_usbbt_discoverable),
+                description = context.getString(
+                    if (settings.usbBluetoothDiscoverable) {
+                        R.string.settings_usbbt_discoverable_on
+                    } else {
+                        R.string.settings_usbbt_discoverable_off
+                    },
+                ),
+                checked = settings.usbBluetoothDiscoverable,
+            ) { on ->
+                runUsbBtGuarded(rebuild) {
+                    settings.usbBluetoothDiscoverable = on
+                    UsbBluetooth.setDiscoverable(on)
+                    rebuild()
+                }
+            },
+        )
+        // 控制器信息：HCI 版本、厂商、ACL 包大小 —— 换 dongle 出问题时靠这几项对比。
+        UsbBluetooth.info?.let { info ->
+            detail.addView(
+                infoLine(
+                    context.getString(R.string.settings_usbbt_controller),
+                    context.getString(
+                        R.string.settings_usbbt_controller_value,
+                        UsbBluetooth.hciVersionText(info.hciVersion),
+                        UsbBluetooth.manufacturerText(info.manufacturer),
+                        info.aclMtu,
+                        info.aclMaxPackets,
+                    ),
+                ),
+            )
+        }
+
+        val buttons = context.row()
+        buttons.addView(
+            actionButton(
+                context,
+                context.getString(if (running) R.string.settings_usbbt_disable else R.string.settings_usbbt_enable),
+                kind = if (running) ActionKind.DANGER else ActionKind.PRIMARY,
+                enabled = !UsbBluetooth.busy,
+            ) {
+                runUsbBtGuarded(rebuild) {
+                    if (running) {
+                        UsbBluetooth.stop()
+                        rebuild()
+                    } else {
+                        startExternalBluetooth(rebuild)
+                    }
+                }
+            },
+        )
+        buttons.addView(
+            actionButton(context, context.getString(R.string.settings_usbbt_recheck)) {
+                runUsbBtGuarded(rebuild) { rebuild() }
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = context.dp(12f)
+            },
+        )
+        detail.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = context.dp(10f)
+            leftMargin = context.dp(14f)
+        })
+        detail.addView(
+            context.textView(context.getString(R.string.settings_usbbt_scan_hint), sizeSp = 12f, color = Palette.Muted).apply {
+                setPadding(context.dp(14f), context.dp(6f), context.dp(14f), 0)
+            },
+        )
+        outer.addView(detail)
+        return outer
+    }
+
+    /**
+     * 外置蓝牙面板上的操作统一走这层保护：主线程回调里任何异常（含 VerifyError / NoSuchMethodError 这类 Error）
+     * 都写完整堆栈进诊断日志并弹一句原因，绝不让一次点击把整个应用带走。
+     */
+    private fun runUsbBtGuarded(rebuild: () -> Unit, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            val why = e.javaClass.simpleName + (e.message?.let { "：$it" } ?: "")
+            DiagnosticLog.appendAlways(
+                "OpenHC-UsbBt",
+                "外置蓝牙设置操作出错：$why\n" + android.util.Log.getStackTraceString(e),
+            )
+            runCatching {
+                Toast.makeText(context, context.getString(R.string.settings_usbbt_failed, why), Toast.LENGTH_LONG).show()
+            }
+            runCatching { rebuild() }
+        }
+    }
+
+    /** 找接收器 → 要 USB 权限 → 后台初始化。结果是异步的，回来再把设置页重画一遍。 */
+    private fun startExternalBluetooth(rebuild: () -> Unit) {
+        runUsbBtGuarded(rebuild) {
+            UsbBluetooth.enable(context) { ok ->
+                runUsbBtGuarded(rebuild) {
+                    val text = if (ok) {
+                        context.getString(R.string.settings_usbbt_on)
+                    } else {
+                        context.getString(R.string.settings_usbbt_failed, UsbBluetooth.status)
+                    }
+                    Toast.makeText(context, text, if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+                    // 找不到 dongle 时回调是同步的：这时候还挂在开关的点击里，直接重建会重入，挪到下一轮消息里做。
+                    Handler(Looper.getMainLooper()).post {
+                        runUsbBtGuarded(rebuild) {
+                            if (parent != null) rebuild()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** 面板里的一行「名称 + 值」。名称列固定宽，值过长时自动换行。 */
+    private fun infoLine(label: String, value: String, warn: Boolean = false): View {
+        val row = context.row().apply {
+            setPadding(context.dp(14f), context.dp(6f), context.dp(14f), 0)
+        }
+        row.addView(
+            context.textView(label, sizeSp = 13f, color = Palette.Muted),
+            LinearLayout.LayoutParams(context.dp(84f), ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        row.addView(
+            context.textView(value, sizeSp = 13f, color = if (warn) Palette.Warn else Palette.Text),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        return row
+    }
+
     /** 车机蓝牙地址：显示当前值 + 来源；点开展开手动填写、保存、清除、自动读取。 */
     private fun bluetoothAddressRow(
         settings: AppSettings,
@@ -824,6 +1058,11 @@ internal class SettingsView(context: Context) : ScrollView(context) {
         onReadCandidates: (done: (List<BluetoothAddressCandidate>) -> Unit) -> Unit,
         rebuild: () -> Unit,
     ): View {
+        // 外置蓝牙接管时，车机这一侧的地址就是 dongle 的地址，由 dongle 自己读出来，
+        // 车主不需要（也不该）手填——填错了手机连的是一台不存在的设备。
+        if (settings.externalBluetooth) {
+            return externalBluetoothAddressRow(UsbBluetooth.bdAddress)
+        }
         val savedManual = settings.manualBluetoothAddress
         val current = BluetoothAddressPolicy.choose(systemBluetoothAddress, savedManual)
         val address = current.address
@@ -926,13 +1165,17 @@ internal class SettingsView(context: Context) : ScrollView(context) {
      *
      * 给开不了蓝牙服务端的车机用（有些车机拒绝 listenUsingInsecureRfcommWithServiceRecord，扫码那条路走不通）。
      * 点开列出车机蓝牙里已配对的手机让车主选，也可以手填蓝牙地址；点了马上拨，不看「连成功过的手机」记录。
+     *
+     * 外置蓝牙接管时列表换成「和 dongle 配对过的手机」——系统蓝牙里的已配对设备跟这颗 dongle 没关系。
      */
     private fun reconnectPhoneRow(): View {
+        val external = AppSettings(context).externalBluetooth && UsbBluetooth.isReady()
         return settingsRow(
             context,
             context.getString(R.string.settings_reconnect_phone),
             context.getString(R.string.settings_reconnect_phone_hint),
             actionButton(context, context.getString(R.string.settings_reconnect_phone_value)) { showReconnectPhoneDialog() },
+            note = if (external) context.getString(R.string.settings_reconnect_phone_external_note) else null,
         )
     }
 
@@ -949,11 +1192,23 @@ internal class SettingsView(context: Context) : ScrollView(context) {
             dialFromDialog(address)
         }
 
-        val paired = PairedPhones.list(context)
+        // 列表内容由当前蓝牙通道决定：外置 dongle 那边配对过的手机和系统蓝牙的不是一回事。
+        val external = AppSettings(context).externalBluetooth && UsbBluetooth.isReady()
+        val paired = if (external) {
+            UsbBluetooth.pairedAddresses(context).map { address -> PairedPhone(address, PhoneLabel.of(context, address)) }
+        } else {
+            PairedPhones.list(context)
+        }
         val listBox = context.column()
         if (paired.isEmpty()) {
             listBox.addView(
-                context.textView(context.getString(R.string.settings_reconnect_phone_none), sizeSp = 13f, color = Palette.Warn).apply {
+                context.textView(
+                    context.getString(
+                        if (external) R.string.settings_reconnect_phone_none_external else R.string.settings_reconnect_phone_none,
+                    ),
+                    sizeSp = 13f,
+                    color = Palette.Warn,
+                ).apply {
                     setPadding(0, context.dp(8f), 0, 0)
                 },
             )

@@ -253,6 +253,41 @@ class FrameCacheTest {
     }
 
     @Test
+    fun markingEverythingDeliveredKeepsTheChainReplayableWhenTheSurfaceComesBack() {
+        // 停靠：解码器释放了（Surface 没了、又建不出占位 Surface），缓存留着继续收帧，
+        // 收进来的都记为「已送」。Surface 回来时从段首重放，不用等手机的下一个关键帧。
+        val cache = FrameCache(maxBytes = 1024, maxFrames = 16)
+        cache.startChain()
+        val key = cache.add(frame(1))
+        val p1 = cache.add(frame(2))
+        cache.feedAll()
+        cache.add(frame(3))
+        cache.add(frame(4))
+        assertEquals(2, cache.markAllDelivered(), "没送进解码器的两帧算丢帧")
+        assertEquals(0, cache.pendingEntries)
+        assertTrue(cache.historyComplete)
+
+        val p5 = cache.endSeq
+        assertEquals(FrameCache.APPENDED, cache.append(frame(5), 0, 8, config = false, nowMs = 0, delivered = true))
+        assertEquals(0, cache.pendingEntries, "停靠期间收的帧不送进解码器")
+        assertEquals(5, cache.replayableFrames)
+
+        assertEquals(5, cache.rewind(nowMs = 1_000))
+        assertEquals(p5, cache.replayLastSeq, "重放上屏的是最后一帧")
+        val order = ArrayList<Pair<Long, Boolean>>()
+        while (cache.nextToFeed() >= 0) {
+            val seq = cache.nextToFeed()
+            order += seq to cache.isReplay(seq)
+            cache.markFed(0)
+        }
+        assertEquals(
+            listOf(key to true, p1 to true, 2L to true, 3L to true, p5 to true),
+            order,
+            "从关键帧起整段重放",
+        )
+    }
+
+    @Test
     fun clearStopsCachingAndReportsUnsentFrames() {
         val cache = FrameCache(maxBytes = 1024, maxFrames = 16)
         cache.startChain()

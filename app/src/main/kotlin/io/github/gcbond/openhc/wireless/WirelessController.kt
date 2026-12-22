@@ -52,6 +52,8 @@ import io.github.gcbond.openhc.platform.bluetooth.BluetoothStatus
 import io.github.gcbond.openhc.platform.bluetooth.RfcommClient
 import io.github.gcbond.openhc.platform.bluetooth.RfcommListeners
 import io.github.gcbond.openhc.platform.bluetooth.RfcommServer
+import io.github.gcbond.openhc.platform.usbbt.UsbBtHost
+import io.github.gcbond.openhc.usb.UsbBluetooth
 import io.github.gcbond.openhc.platform.media.VideoDecoder
 import io.github.gcbond.openhc.platform.media.VideoStallWatch
 import io.github.gcbond.openhc.platform.media.VideoStats
@@ -253,6 +255,22 @@ class WirelessController(
      */
     private fun manualDialTarget(): ReconnectTarget? {
         val last = wirelessPrefs.lastPhone ?: return null
+        if (settings.externalBluetooth) {
+            // 外置蓝牙：手机连的是 dongle，不是车机自带蓝牙，所以「手机是不是已经连着」要看 dongle 的链路表。
+            // 手机已经扫上来连上了就别再拨它：同一条链路上车机再当一次 mux 发起方会和手机的客户端角色撞车。
+            if (UsbBluetooth.hasLinkTo(last)) {
+                AppLog.i(TAG, "手机 ${MacText.mask(last)} 已经和 dongle 连着了，这次不拨它（避免 mux 角色撞车）")
+                return null
+            }
+            // 「连成功过的手机」里可能混进了车机自己的地址（外置模式下二维码里的地址就是 dongle 的）：
+            // 拨自己会一直 Page Timeout，还占着 dongle 的连接资源。
+            val self = externalBluetoothAddress()
+            if (self != null && self.equals(last, ignoreCase = true)) {
+                AppLog.w(TAG, "「连成功过的手机」记的是车机自己的地址，不拨它")
+                return null
+            }
+            return ReconnectTarget(last, fallbackPhoneName(last))
+        }
         val adapter = BluetoothStatus.adapter(app) ?: return null
         if (phoneConnected(adapter, last) != true) return null
         val name = phoneName(adapter, last) ?: fallbackPhoneName(last)
@@ -340,6 +358,12 @@ class WirelessController(
             releaseForeground()
         }
         // 手机已经连上的无线连接照常进行到结束，之后不再做无线。
+    }
+
+    /** 设置里切了「使用外置蓝牙」：系统广播入口按通道启停，空闲说明重算。 */
+    fun onExternalBluetoothChanged() = post {
+        syncBluetoothReceiver()
+        refreshIdleStatus("切了使用外置蓝牙")
     }
 
     /** 设置里切了「自动连接手机」的模式。 */
@@ -466,24 +490,50 @@ class WirelessController(
         }
         // 先看蓝牙开没开：无线连接本来就要蓝牙开着才能收手机的连接；安卓 6 以前蓝牙关着时系统接口
         // 读不到地址，先报「地址读不到、去手填」会把车主引到错误的方向。
+        // 外置蓝牙走自己的 dongle：车机自带蓝牙有没有、开没开都与这条链路无关（dongle 是另一个控制器）。
+        val external = settings.externalBluetooth
         val adapter = BluetoothStatus.adapter(app)
-            ?: return blocked(kind, WirelessNotice.BluetoothUnsupported, AutoHold.BLUETOOTH_UNSUPPORTED)
-        if (BluetoothStatus.state(adapter) != BluetoothStatus.State.ON) {
-            return blocked(kind, WirelessNotice.BluetoothOff, AutoHold.BLUETOOTH_OFF)
+        if (!external) {
+            if (adapter == null) {
+                return blocked(kind, WirelessNotice.BluetoothUnsupported, AutoHold.BLUETOOTH_UNSUPPORTED)
+            }
+            if (BluetoothStatus.state(adapter) != BluetoothStatus.State.ON) {
+                return blocked(kind, WirelessNotice.BluetoothOff, AutoHold.BLUETOOTH_OFF)
+            }
         }
         // 二维码、握手、认证里的车机身份都由它推出，必须是真实地址：读不到就只能让车主填。
+        // 外置模式下这个地址就是 dongle 自己的 BD_ADDR；手填地址只给内置蓝牙兜底，外置一律忽略
+        // （填错一个地址，手机就去连一台不存在的设备，车机这边只停在「等扫码」还不报错）。
         val systemAddress = DeviceInfo.systemBluetoothAddress(app)
         val bluetooth = BluetoothAddressPolicy.chooseForWireless(systemAddress, settings.manualBluetoothAddress)
-        val address = bluetooth.address ?: run {
-            DiagnosticLog.log(TAG, "车机蓝牙地址没读到：${DeviceInfo.describeForLog(app)}")
-            return blocked(kind, WirelessNotice.BluetoothAddressMissing, AutoHold.BLUETOOTH_ADDRESS_MISSING)
+        val address = if (external) {
+            val dongleAddress = externalBluetoothAddress()
+            if (dongleAddress == null) {
+                // dongle 还没就绪：初始化中 / 等授权时是暂态，地址马上会来；其它情况是真的起不来，带上人话原因。
+                val status = UsbBluetooth.status
+                val transient = status == UsbBluetooth.STATUS_STARTING ||
+                    status == UsbBluetooth.STATUS_ASKING ||
+                    status == UsbBluetooth.STATUS_IDLE
+                return if (transient) {
+                    blocked(kind, WirelessNotice.ExternalBluetoothStarting, AutoHold.EXTERNAL_BT_STARTING)
+                } else {
+                    blocked(kind, WirelessNotice.ExternalBluetoothFailed(status), AutoHold.EXTERNAL_BT_STARTING)
+                }
+            }
+            dongleAddress
+        } else {
+            bluetooth.address ?: run {
+                DiagnosticLog.log(TAG, "车机蓝牙地址没读到：${DeviceInfo.describeForLog(app)}")
+                return blocked(kind, WirelessNotice.BluetoothAddressMissing, AutoHold.BLUETOOTH_ADDRESS_MISSING)
+            }
         }
         // 手填的优先（车主照着「关于本机」填的一定是真的），系统读到的只在没填时兜底。两者不一致时记一笔：
         // 说明系统里读到的那个值是错的，排查时有用。
-        if (bluetooth.source == BluetoothSource.MANUAL && systemAddress != null && systemAddress != address) {
+        if (!external && bluetooth.source == BluetoothSource.MANUAL && systemAddress != null && systemAddress != address) {
             AppLog.i(TAG, "手填的蓝牙地址和系统里读到的不一致，按手填的来（系统读到的是 $systemAddress）")
         }
-        val addressMismatch = bluetooth.source == BluetoothSource.MANUAL && BluetoothAddressPolicy.isLocallyAdministered(address)
+        val addressMismatch = !external && bluetooth.source == BluetoothSource.MANUAL &&
+            BluetoothAddressPolicy.isLocallyAdministered(address)
         if (addressMismatch) {
             AppLog.w(TAG, "用的是手填的蓝牙地址；它像是编出来的地址，不是车机真实地址时扫码后不会有反应")
         }
@@ -580,7 +630,7 @@ class WirelessController(
         DiagnosticLog.log(
             TAG,
             "第 ${current.id} 次无线连接（${when (kind) { Kind.RECONNECT -> "车机主动回连"; Kind.MANUAL -> "用户开始" }}）：" +
-                "蓝牙地址来源 ${bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
+                "蓝牙地址来源 ${if (external) "外置 dongle" else bluetooth.source}，deviceId ${config.deviceId.take(4)}…，" +
                 "画布 ${display.width}x${display.height}@${display.fps} dpi ${display.dpi}，系统 ${Build.VERSION.SDK_INT}，$wifi，" +
                 "已配对手机 ${trustStore.peerCount} 台，声音 ${audio ?: "关"}，" +
                 "手机加入的网络 ${when {
@@ -591,7 +641,8 @@ class WirelessController(
         )
         DiagnosticLog.log(TAG, "第 ${current.id} 次无线连接的清晰度：${clarity.key}，声明码率 ${VideoClarity.describe(config.display.bitrate)}")
         // 蓝牙的现状一起记下来：开监听失败时（安卓 4.4 上只报「Error: -1」）要靠这几项判断是权限、多用户还是协议栈不支持。
-        DiagnosticLog.log(TAG, "第 ${current.id} 次无线连接的蓝牙现状：${RfcommListeners.environment(adapter)}")
+        // 外置模式下系统蓝牙不参与这条链路，没有适配器时就不记这一行。
+        adapter?.let { DiagnosticLog.log(TAG, "第 ${current.id} 次无线连接的蓝牙现状：${RfcommListeners.environment(it)}") }
         setAutoHold(null)
         apply(
             WirelessSignal.AttemptStarted(
@@ -599,7 +650,7 @@ class WirelessController(
                 addressMismatch,
                 direct = directGroup,
                 bluetoothAddress = address,
-                bluetoothSource = bluetooth.source,
+                bluetoothSource = if (external) null else bluetooth.source,
             ),
         )
         current.runner.start()
@@ -636,6 +687,14 @@ class WirelessController(
 
     /** 更新空闲时的一行说明（「自动连接手机」能不能起作用）；没有连接时退出前台。 */
     private fun refreshIdleStatus(why: String) {
+        // 外置蓝牙后来就绪了：把 dongle 未就绪时留下的过期提示清掉（「去填写蓝牙地址」在外置模式下不该出现）。
+        val notice = state.value.notice
+        if (settings.externalBluetooth && externalBluetoothAddress() != null &&
+            (notice is WirelessNotice.BluetoothAddressMissing || notice is WirelessNotice.ExternalBluetoothStarting)
+        ) {
+            AppLog.i(TAG, "外置蓝牙已就绪（$why），清掉过期的蓝牙地址提示")
+            apply(WirelessSignal.NoticeCleared)
+        }
         if (attempt != null) return
         lastWiredActive = wiredActive()
         var hold = ReconnectPolicy.hold(reconnectConditions())
@@ -665,7 +724,9 @@ class WirelessController(
             return
         }
         val last = wirelessPrefs.lastPhone ?: return
-        val connected = BluetoothStatus.adapter(app)?.let { phoneConnected(it, last) }
+        // 外置蓝牙：手机连的是 dongle，内置蓝牙的 isConnected 不作为拨号条件，按外置地址直接拨。
+        val connected = if (settings.externalBluetooth) true
+        else BluetoothStatus.adapter(app)?.let { phoneConnected(it, last) }
         if (connected == null && wiredActive()) {
             AppLog.i(TAG, "查不到手机蓝牙连没连着、有线在进行：不拨（$why）")
             return
@@ -745,13 +806,14 @@ class WirelessController(
             return giveUp()
         }
         val adapter = BluetoothStatus.adapter(app)
-        if (adapter == null) {
+        // 外置蓝牙走自己的 dongle，不需要系统的 BluetoothAdapter，也不看它开没开。
+        if (adapter == null && !settings.externalBluetooth) {
             AppLog.i(TAG, "车机没有蓝牙，不拨（$why）")
             return giveUp()
         }
         // 读不到手机蓝牙名也照拨：这个名字只是请手机开认证子通道时带的业务标签，空的就按地址编一个。
         // 以前读不到就放弃，在「没配对过、也读不到名字」的车机上等于永远拨不出去（被禁了服务端的车机就彻底连不上）。
-        val name = phoneName(adapter, address) ?: fallbackPhoneName(address)
+        val name = adapter?.let { phoneName(it, address) } ?: fallbackPhoneName(address)
         val target = ReconnectTarget(address, name)
         if (!surfaceUi(why)) {
             AppLog.i(TAG, "车机主动拨手机（${MacText.mask(address)}）：$why")
@@ -840,10 +902,29 @@ class WirelessController(
         null
     }
 
-    /** 清单里「手机蓝牙连上」的入口：开关开着、没开只用数据线连接时启用。 */
+    /**
+     * 清单里「手机蓝牙连上」的入口：开关开着、没开只用数据线连接时启用。
+     *
+     * 外置蓝牙模式下**不用**这个入口：手机连的是 dongle，系统蓝牙的 ACL 广播和这条链路无关，
+     * 开着只会让系统蓝牙上别的连接也来触发自动拨号。改由 dongle 自己报事件（[UsbBluetooth.linkListener]）。
+     */
     private fun syncBluetoothReceiver() {
-        BluetoothConnectionReceiver.sync(app, BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly))
+        val listens = BluetoothTrigger.listens(wirelessPrefs.connectOnBluetooth, wirelessPrefs.wiredOnly)
+        BluetoothConnectionReceiver.sync(app, listens && !settings.externalBluetooth)
     }
+
+    /** 设置里开了「使用外置蓝牙」、并且这条栈已经就绪时返回它；否则 null（退回系统蓝牙）。 */
+    private fun externalBluetoothHost(): UsbBtHost? =
+        if (settings.externalBluetooth) UsbBluetooth.ready() else null
+
+    /** 同上，只要地址：二维码、握手、认证都用 dongle 的地址。 */
+    private fun externalBluetoothAddress(): String? = externalBluetoothHost()?.let { UsbBluetooth.bdAddress }
+
+    /** 给界面用：现在蓝牙这一段是不是 dongle 在接管。 */
+    fun isUsingExternalBluetooth(): Boolean = externalBluetoothHost() != null
+
+    /** dongle 就绪了：把启动期留下的暂态提示清掉、空闲说明重算。 */
+    fun onExternalBluetoothReady() = post { refreshIdleStatus("外置蓝牙就绪") }
 
     /**
      * 判断「自动连接手机」时的条件快照。[forDial]：马上要拨（触发规则已经定了拨谁），不再看开关、记录和悬浮窗（悬浮窗另看界面出没出来），
@@ -852,16 +933,24 @@ class WirelessController(
     private fun reconnectConditions(forDial: Boolean = false): ReconnectPolicy.Conditions {
         val adapter = BluetoothStatus.adapter(app)
         val sdk = Build.VERSION.SDK_INT
-        val address = BluetoothAddressPolicy.chooseForWireless(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress).address
+        val external = settings.externalBluetooth
+        val address = if (external) {
+            externalBluetoothAddress()
+        } else {
+            BluetoothAddressPolicy.chooseForWireless(DeviceInfo.systemBluetoothAddress(app), settings.manualBluetoothAddress).address
+        }
         return ReconnectPolicy.Conditions(
             enabled = forDial || wirelessPrefs.connectOnBluetooth,
             wiredOnly = wirelessPrefs.wiredOnly,
             wiredActive = !forDial && wiredActive(),
             hotspotSupported = WirelessNetworkPlan.hotspotSupported(sdk),
             identityLoaded = IdentityLoader.load(app) is IdentityLoader.Result.Loaded,
+            // 外置模式且 dongle 还没就绪：暂态，显示「外置蓝牙还没就绪」而不是叫车主去填地址。
+            externalBluetoothStarting = external && !UsbBluetooth.isReady(),
             bluetoothAddressKnown = address != null,
-            bluetoothSupported = adapter != null,
-            bluetoothOn = BluetoothStatus.state(adapter) == BluetoothStatus.State.ON,
+            // 外置 dongle 接管时，手机连的是它，车机自带蓝牙有没有、开没开都不影响这条链路。
+            bluetoothSupported = external || adapter != null,
+            bluetoothOn = external || BluetoothStatus.state(adapter) == BluetoothStatus.State.ON,
             permissionsGranted = WirelessPermissions.missing(sdk) { granted(it) }.isEmpty(),
             knownPhones = if (forDial) 1 else wirelessPrefs.knownPhones.size,
             overlayGranted = forDial || overlayGranted(),
@@ -922,7 +1011,8 @@ class WirelessController(
         val id: Int,
         val kind: Kind,
         config: WirelessReceiverConfig,
-        adapter: BluetoothAdapter,
+        /** 系统蓝牙适配器；外置蓝牙模式下可能为 null（这条链路走 dongle，不碰系统蓝牙）。 */
+        adapter: BluetoothAdapter?,
         /** 车机主动回连的目标（[Kind.RECONNECT]），其他为 null。 */
         val reconnect: ReconnectTarget?,
         /** 有线是为这次让出来的：结束后让有线回到等插线。 */
@@ -994,11 +1084,49 @@ class WirelessController(
 
         private val results = RunnerResults()
         val executor = WirelessPlatformExecutor(
-            openRfcomm = { name, uuid, events -> RfcommServer(adapter, name, uuid, events, "OpenHC-Rfcomm-$id") },
+            // 设置里开了「使用外置蓝牙」并且 dongle 已经在跑时，走自建协议栈（系统蓝牙是厂商私有的，
+            // 应用层开不了监听）；没开 / 没插 / 没起来时退回系统蓝牙，原厂路径不受影响。
+            openRfcomm = { name, uuid, events ->
+                val usb = externalBluetoothHost()
+                if (usb != null) {
+                    AppLog.i(TAG, "[$id] 蓝牙监听走外置 USB dongle")
+                    usb.openRfcomm(name, uuid, events)
+                } else {
+                    RfcommServer(
+                        requireNotNull(adapter) { "系统蓝牙适配器不可用" },
+                        name, uuid, events, "OpenHC-Rfcomm-$id",
+                    )
+                }
+            },
             dialRfcomm = { address, uuid, channel, secure, events ->
                 val byChannel = channel.takeUnless { DebugOverrides.forceRfcommSdp }
                 if (channel != null && byChannel == null) AppLog.i(TAG, "[$id] 调试开关：认证子通道改按 SDP 查")
-                RfcommClient(adapter, address, uuid, events, "OpenHC-Wireless-$id-dial", byChannel, secure)
+                val usb = externalBluetoothHost()
+                // 外置 dongle 必须走加密链路：手机在 RFCOMM 服务端收到 SABM 时先查这条链路的安全状态，
+                // authenticated + encrypted 才回 UA；没加密就一直等到超时，最后以「认证失败」拆链。
+                // 内置蓝牙（系统协议栈）保持原来的口径：先试不加密，握手超时再换加密重试一次。
+                val dialSecure = if (usb != null && !secure) {
+                    AppLog.i(TAG, "[$id] 外置蓝牙：改走加密链路（手机要求 authenticated + encrypted 才回 UA）")
+                    true
+                } else {
+                    secure
+                }
+                if (usb != null) {
+                    AppLog.i(TAG, "[$id] 主动回连走外置 USB dongle")
+                    usb.dialRfcomm(address, uuid, byChannel, dialSecure, object : UsbBtHost.DialEvents {
+                        override fun onConnected() = events.onConnected()
+                        override fun onConnectFailed(message: String) = events.onConnectFailed(message)
+                        override fun onData(data: ByteArray) = events.onData(data)
+                        override fun onClosed() = events.onClosed()
+                        override fun onConnectionError(message: String) = events.onConnectionError(message)
+                        override fun onNote(message: String) = events.onNote(message)
+                    })
+                } else {
+                    RfcommClient(
+                        requireNotNull(adapter) { "系统蓝牙适配器不可用" },
+                        address, uuid, events, "OpenHC-Wireless-$id-dial", byChannel, dialSecure,
+                    )
+                }
             },
             // 会话在手机认证通过后才要热点；无线开着时热点已经先开好留着，这里直接接手。之前排的「恢复车机 WiFi」作废。
             startHotspot = { events ->
@@ -1388,8 +1516,17 @@ class WirelessController(
 
     private fun post(block: () -> Unit) {
         handler.post {
-            block()
-            syncHotspotStandby()
+            try {
+                block()
+                syncHotspotStandby()
+            } catch (e: Throwable) {
+                // worker 线程没人接异常时整条进程会被带走；外置蓝牙切通道这类后台重算失败只记日志、不闪退。
+                AppLog.e(TAG, "无线后台处理异常（${e.javaClass.simpleName}）", e)
+                DiagnosticLog.appendAlways(
+                    TAG,
+                    "无线后台处理异常堆栈：\n" + android.util.Log.getStackTraceString(e),
+                )
+            }
         }
     }
 

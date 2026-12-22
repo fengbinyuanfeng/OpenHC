@@ -118,6 +118,14 @@ class WirelessPreferences(context: Context) {
         return key !in known
     }
 
+    /**
+     * 忘掉「连成功过的手机」。切换蓝牙通道（内置 / 外置 dongle）时调用：
+     * 两颗控制器的地址和配对关系都不一样，旧通道记下的手机拨过去只会一直失败。
+     */
+    fun forgetKnownPhones() {
+        prefs.edit { remove(KEY_KNOWN_PHONES) }
+    }
+
     companion object {
         private const val FILE = "openhc-wireless"
         private const val KEY_WIRED_ONLY = "wired_only"

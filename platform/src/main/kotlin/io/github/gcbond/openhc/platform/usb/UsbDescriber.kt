@@ -41,12 +41,21 @@ object UsbDescriber {
     fun phoneMode(device: UsbDevice): PhoneUsbMode =
         if (!HuaweiPhone.isHuaweiVendor(device.vendorId)) PhoneUsbMode.NOT_A_PHONE else HuaweiPhone.classify(describe(device))
 
-    /** 日志用的简短描述：厂商号、产品号、接口类别（`类/子类#备用设置`）。不含序列号等设备标识。 */
+    /** 日志用的简短描述：厂商号、产品号、设备级类/子类/协议、接口类别（`类/子类#备用设置`）。不含序列号等设备标识。 */
     fun summary(device: UsbDevice): String {
         val d = describe(device)
         val interfaces = d.interfaces.joinToString(" ") {
             "${it.interfaceClass}/${it.interfaceSubclass}#${it.alternateSetting}"
         }
-        return "%04x:%04x 类 %d 接口 [%s]".format(java.util.Locale.ROOT, d.vendorId, d.productId, d.deviceClass, interfaces)
+        // 设备级这三项是系统记「默认应用」的键的一部分：两个状态的设备级三项一样，勾一次「默认使用」就两个状态都覆盖。
+        return "%04x:%04x 类 %d/%d/%d 接口 [%s]".format(
+            java.util.Locale.ROOT,
+            d.vendorId,
+            d.productId,
+            d.deviceClass,
+            device.deviceSubclass,
+            device.deviceProtocol,
+            interfaces,
+        )
     }
 }

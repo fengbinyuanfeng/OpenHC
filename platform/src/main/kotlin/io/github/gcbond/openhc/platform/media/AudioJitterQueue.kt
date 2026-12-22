@@ -162,6 +162,16 @@ class AudioJitterQueue(
         }
     }
 
+    /** 放空之后不等攒够起播门槛，直接接着放（手机停供一阵又重新供数时用，见 [AudioPlayer]）。 */
+    fun resumeNow() {
+        lock.withLock {
+            if (closed || releasing) return
+            releasing = true
+            releasedAt = clockNanos()
+            ready.signalAll()
+        }
+    }
+
     /**
      * 加厚缓冲：起播门槛、削峰目标、上限一起加 [frames] 帧（放空自适应，见 [AudioPlayer]）。
      * 只应在放空、重新攒数据期间调用；正在放时不改门槛，免得半路卡住。返回加厚后的起播门槛。

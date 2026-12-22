@@ -2,6 +2,137 @@
 
 ## 未发布
 
+### 外置蓝牙开关在安卓 4.2.2 上报错退出的兜底修复（versionCode 365）
+
+车主反馈：打开「设置 → 使用外置蓝牙」，车机上程序直接报错退出（反馈时接收器插在电脑上）。
+
+没拿到车机崩溃文件前不能认定唯一根因，所以这次把外置蓝牙这条路上**所有会带走进程的出口全部收住**，
+并且出错时把完整堆栈写进诊断日志（不受「记录连接日志」开关影响），让后续定位有凭据：
+
+- 设置页「使用外置蓝牙」开关、展开面板上的「启用 / 停止 / 可被发现 / 重新检测」按钮，以及启用结果回调、
+  异步重画（`Handler.post`）：统一包在 `try/catch (Throwable)` 里，出错弹一句原因并把完整堆栈写进诊断日志。
+- 无线调度 `OpenHC-Wireless` worker 线程（`post` 里所有后台任务，含切外置蓝牙后的 `refreshIdleStatus`）：
+  捕获 `Throwable`，记日志、不再让整个进程闪退。
+- USB 授权申请 `UsbBtPermission.request`：接收器权限查询、广播接收、`onResult` 回调全部保护；注册接收器失败直接回调 false。
+- 启动自启 `ExternalBluetoothBootstrap.install`（在 `Application.onCreate` 里同步执行）与 USB 插拔广播：
+  收住所有 `Throwable`，避免开关状态已存成「开」之后应用一启动就崩。
+- `UsbBluetooth.stop()` 与改名、可被发现：不再向调用方（主线程）抛异常；初始化线程保证 `busy` 一定清掉。
+- USB 初始化链与 HCI 传输层（`UsbBtController` / `UsbHciTransport`）：
+  - `UsbDeviceConnection#setInterface` 是 API 21 才有的方法，这台 4.2.2（API 17）上没有，只有接收器真插在
+    车机上并跑到认领接口那一步才会触发，抛出的 `NoSuchMethodError` / `VerifyError` 属于 `Error`，原来的
+    `catch (RuntimeException)` 接不住。现在按系统版本判断，API 21 以上才调。
+  - 传输层收发命令、事件线程与 ACL 线程对 `bulkTransfer` 和上层回调的捕获一律放宽到 `Throwable`，
+    协议栈里某个类在运行时校验失败（`VerifyError`）也不会把事件/收包线程变成整机闪退。
+  - 初始化线程捕获 `Throwable` 后额外把完整堆栈写进诊断日志。
+
+**实车未验证**：需要车主在车机上重新打开开关验证。若还报错，直接「导出日志」发回诊断日志即可看到本次记录的异常堆栈。
+注意：外置蓝牙要用的是**插在车机 USB 口上**的接收器；插在电脑上只是用来检查设备，车机用不到。
+
+其余与 364 相同。
+
+### 音乐断流之后一律提前起播（versionCode 364）
+
+362 的实车日志加上手机侧日志（`hdc` 拉的 12-22 07:39～08:34 持久化 hilog）查清了两次断流：
+
+- **第一次（约 6 秒）**：每次连上车，HiCar 的桌面地图页（`carsystemui.carlauncher.pages.MapMaskForSmallScreen`）
+  都会在连上后 3～4 秒**冷启动高德地图**（`com.amap.hmapp`，07:44:23.2 和 07:47:58.4 两次都记到了）。
+  高德启动期间手机自己的音频会话管理在 07:44:25.4 判「别的会话在播」，音乐会话被打断，
+  07:44:28.7 音乐应用才重新注册输出设备、07:44:29.8 手机重新向车机要媒体焦点。
+- **第二次（约 3 秒）**：手机那边没有任何日志，车机这边链路正常（最大入站间隔 109ms、入站字节比平时还多），
+  是手机停发音频；正好落在车机切页面（onPause 07:45:06.350）那一刻。数据 07:45:07.0 回来过一阵又断断续续。
+
+车机改不了手机，能做的是别把「断 0.7 秒」拖成「静音 3 秒」：
+
+- **放空之后一律提前起播**（[AudioPlayer]）：363 只在「放空后空了 1.2 秒以上」才提前起播，上面这两种都够不着。
+  现在放空之后攒够 150ms 就接着放（之前要攒满 730ms 起），接连放空时这个门槛跟着自适应加厚一起涨，
+  免得供数一直跟不上时反复「起播即断」。按日志估算：第一次少等约 1.7 秒，第二次少等约 2 秒。
+
+断流本身发生在手机侧（高德冷启动打断音乐会话），车机上没有改动能让它不停。
+
+**实车未验证**：编译和单元测试通过。
+
+[AudioPlayer]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioPlayer.kt
+
+其余与 363 相同。
+
+### 切到别的页面再回来不再黑屏几秒；音乐断流之后少等半秒（versionCode 363）
+
+车主 12-22 早上的实车日志（v362）：音乐断了两次；车机客户端切到别的页面再切回来，画面要黑 5 秒左右才出来。
+
+- **切页面不再等手机的关键帧**（[VideoDecoder]）：这台车机是安卓 4.2.2，建不出占位 Surface（ImageReader 是 API 19 才有），
+  以前切到别的页面时只能把解码器和缓存一起放掉，回来时只能等手机的下一个关键帧——手机 60 帧一个关键帧，
+  实测黑屏 3.2 秒和 4.2 秒，界面层还要再等 3 秒才补发 PLAY。现在**停靠**：解码器照样释放，缓存留着继续收帧
+  （记为已送、不送进解码器），Surface 回来时建解码器、从缓存里最近的关键帧重放，只上屏最后一帧。
+  缓存超过上限（600 帧 / 16MB）丢过历史时照旧等关键帧；重放完 3 秒手机还是没送新帧时也回到等关键帧。
+- **断流之后提前起播**（[AudioPlayer]、[AudioJitterQueue]）：日志里两次断流都是手机那边停供（我们这边协议线程、
+  TCP 接收窗口、视频流都没停），恢复之后我们还要重新攒满 730～930ms 才出声。现在放空之后队列空了 1.2 秒以上
+  才又有数据（说明手机是真的断过供）时，攒到 150ms 就接着放；放空后很快就有数据的那种照旧攒满门槛。
+
+车机这边能做的只有把恢复时间缩短：断流本身发生在手机侧（日志里手机先停供 4～5 秒，再重新申请音频焦点、
+一次补发一批），车机上没有任何改动能让它不停。
+
+**实车未验证**：编译和单元测试通过。
+
+[VideoDecoder]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/VideoDecoder.kt
+[AudioPlayer]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioPlayer.kt
+[AudioJitterQueue]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/media/AudioJitterQueue.kt
+
+其余与 362 相同。
+
+### 外置 USB 蓝牙：车机没有可用蓝牙时，用 USB 接收器补上无线连接（versionCode 362）
+
+这台车机的系统蓝牙是厂商私有的，应用层开不了 RFCOMM 监听，无线连接一直用不了。车主插了一个 CSR8510 A10
+USB 蓝牙接收器，这一版把「自己当蓝牙主机」的这套协议栈接进来：蓝牙这一段不再走车机的系统蓝牙。
+
+- **自建蓝牙协议栈**（[UsbBtHost]、[UsbBtController]、[UsbHciTransport]）：应用直接读写 dongle 的
+  HCI 端点，自己做 L2CAP、RFCOMM、SDP、ATT。认 dongle 只看接口形态（类 0xE0 / 子类 0x01 / 协议 0x01 +
+  事件端点 + 两个批量端点），不认厂商号产品号，所以 CSR8510、RTL8761、BCM20702 这类成品都能用；
+  需要先下载厂商固件的定制模块不行。
+- **设置页多「使用外置蓝牙」开关**（[SettingsView]）：打开后展开状态面板——卡在哪一步、认到的是哪颗芯片、
+  分到的蓝牙地址、是否可被发现。开着时二维码里的地址、蓝牙监听、车机主动回连（「车机主动连接」）、
+  「手机连上就自动连接」全部走 dongle；地址由 dongle 自己提供，不用手填。
+- **无线调度接上外置通道**（[WirelessController]）：外置模式下不再要求系统蓝牙适配器存在或开着；
+  dongle 还没就绪时开始连接会提示「外置蓝牙接收器还没就绪」，就绪后自动清掉这条提示。
+  「车机主动连接」列表改列和 dongle 配对过的手机。
+- **手机连上 dongle 的事件**（[UsbBluetooth]）：外置模式下系统不发 `ACTION_ACL_CONNECTED`，
+  「手机蓝牙连上就自动连接」改由 dongle 自己报的事件驱动。
+
+没做：扫码连接时不做 BLE 广播（这颗芯片不能同时扫描和广播，广播会把扫描关掉，手机扫不到二维码里的地址），
+所以车机主动回连那一侧还没有信标，理论上要靠「快速回连」或手动点。
+
+**实车未验证**：编译和单元测试通过，插上 dongle 能不能连上还没在车上试过。
+
+[UsbBtHost]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/usbbt/UsbBtHost.kt
+[UsbBtController]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/usbbt/UsbBtController.kt
+[UsbHciTransport]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/usbbt/UsbHciTransport.kt
+[UsbBluetooth]: app/src/main/kotlin/io/github/gcbond/openhc/usb/UsbBluetooth.kt
+[WirelessController]: app/src/main/kotlin/io/github/gcbond/openhc/wireless/WirelessController.kt
+[SettingsView]: app/src/main/kotlin/io/github/gcbond/openhc/ui/SettingsView.kt
+
+其余与 361 相同。
+
+### 插线时少点「确定」：先试一次静默 USB 授权（versionCode 361）
+
+车主反馈每次插线都要勾选、点确定（照片里两个系统框：「允许应用"图库"访问该 USB 设备吗？」和「要在连接此 USB 设备时打开OpenHC吗？」）。
+这两个框都是系统 UI（`com.android.systemui.usb`），不是 OpenHC 的界面：
+
+- **先试一次静默授权**（[UsbSilentGrant]，在 [WiredSession] 每段授权前调用）：反射调 `IUsbManager` 的
+  `grantDevicePermission(设备, 本应用 uid)` 和 `setDevicePackage(设备, 本应用包名, userId)`——前者免掉授权框，
+  后者让系统下次插线直接授权并拉起本应用、连「用哪个应用打开」都不问。只在安卓 4.2～4.4 上试、全走反射，
+  任何异常都只记一行日志后照旧走授权框，连接行为不变。原版安卓 4.2 里这两件事要 `MANAGE_USB`（签名级）权限，
+  普通应用会被拒（`UsbService` 里 `enforceCallingOrSelfPermission`）；车机厂商改过的系统不一定还查，
+  所以实车日志里看这一行的结果就知道有没有戏。
+- **设备摘要日志补上设备级子类/协议**（[UsbDescriber]）：系统记「默认应用」是按「厂商号 + 产品号 + 设备级类/子类/协议」
+  记的，普通状态和 USB 网卡状态如果这三项一样，勾一次「默认使用」两个状态都覆盖。
+
+仍然做不到的：图库那个框是图库自己申请的授权，OpenHC 不能替它点（授权要 `MANAGE_USB`，也不该替别的应用授权）。
+
+[UsbSilentGrant]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/usb/UsbSilentGrant.kt
+[WiredSession]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/usb/WiredSession.kt
+[UsbDescriber]: platform/src/main/kotlin/io/github/gcbond/openhc/platform/usb/UsbDescriber.kt
+
+其余与 360 相同。
+
 ### 分流时不再多垫缓冲：TCP 接收窗口缩放，声音回到约 0.8 秒延迟（versionCode 360）
 
 车主不接受 359 的代价（声音比画面晚约 1.5 秒、导航晚约 0.7 秒），这一版把延迟还回去，同时留住「导航和音乐分开送」：

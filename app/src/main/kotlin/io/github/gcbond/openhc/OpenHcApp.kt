@@ -13,6 +13,8 @@ import io.github.gcbond.openhc.settings.CrashHandler
 import io.github.gcbond.openhc.settings.DiagnosticLog
 import io.github.gcbond.openhc.startup.BootStart
 import io.github.gcbond.openhc.startup.ProjectionSurfacer
+import io.github.gcbond.openhc.usb.ExternalBluetoothBootstrap
+import io.github.gcbond.openhc.usb.UsbBluetooth
 import io.github.gcbond.openhc.wireless.WirelessController
 
 class OpenHcApp : Application() {
@@ -81,6 +83,21 @@ class OpenHcApp : Application() {
         connection.addHostListener {
             wireless.onWiredChanged()
             surfacer.onStateChanged()
+        }
+        // 外置蓝牙：开关开着、dongle 插着、权限也在时，进程一起来就把它拉起来（不用每次去设置页点）。
+        ExternalBluetoothBootstrap.install(this)
+        // dongle 就绪后重算无线空闲说明：启动期留下的「外置蓝牙还没就绪」提示只靠界面刷新清不干净。
+        UsbBluetooth.readyListener = { wirelessIfCreated?.onExternalBluetoothReady() }
+        // 外置模式下手机连的是 dongle，系统不会发 ACTION_ACL_CONNECTED 广播，
+        // 所以「手机连上就自动连接」这条链路靠 dongle 自己报的事件驱动（内置模式仍走系统广播）。
+        UsbBluetooth.linkListener = object : UsbBluetooth.LinkListener {
+            override fun onPhoneConnected(address: String) {
+                wirelessIfCreated?.onPhoneBluetooth(true, address)
+            }
+
+            override fun onPhoneDisconnected(address: String) {
+                wirelessIfCreated?.onPhoneBluetooth(false, address)
+            }
         }
     }
 

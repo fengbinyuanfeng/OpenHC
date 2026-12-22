@@ -153,6 +153,18 @@ internal class FrameCache(
     }
 
     /**
+     * 把还没送出去的条目都记为已经送过（解码器已经释放、之后不再送时用），返回其中从没送过的帧数（算丢帧）。
+     * 之后追加的条目可以继续按「已送」记（见 [append] 的 [delivered]），Surface 回来时从段首重放。
+     */
+    fun markAllDelivered(): Int {
+        val lost = undeliveredFrames()
+        cursor = endSeq
+        if (deliveredEnd < cursor) deliveredEnd = cursor
+        if (!historyComplete) dropBefore(cursor)
+        return lost
+    }
+
+    /**
      * 从段首起重送（重放）。返回会重放的帧数（不算参数集），不能重放（没在缓存、或者超过上限丢过）返回 -1，
      * 这时什么都不变。重放完接着送还没送过的条目。
      */

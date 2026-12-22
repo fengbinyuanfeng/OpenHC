@@ -17,7 +17,8 @@ import java.nio.ByteBuffer
  *   解码和阻塞的 AudioTrack.write 都在本类自己的线程上做，[Listener] 也在那个线程上回调。
  * - **缓冲**（参数见 [AudioTuning]）：先攒够起播门槛再开始放；队列长期高于削峰目标就逐块丢最旧的，突发积压超过上限
  *   一次丢回目标；输出快放空（欠载，包括手机暂停播放）时暂停，重新攒够再放。策略在 [AudioJitterQueue]。
- *   放空过还会自适应加厚（[growAfterStarve]）：断过一次就更难断第二次。
+ *   放空过还会自适应加厚（[growAfterStarve]）：断过一次就更难断第二次；放空之后重新出声不等攒满门槛，
+ *   攒够一点就提前起播（[checkResumeAfterStall]）。
  * - **输出**：按 [usage] 设音轨的用途（媒体、导航、提示与语音、通话，见 [AudioUsage.attributes]），音量跟系统对应的那一档走；
  *   设置里给媒体、导航指定了声道号的按号建（[AudioTuning.streamFor]，建音轨见 [PcmTrack]）；
  *   安卓 8.0 起按 [AudioTuning.lowLatency] 向系统要低延迟的输出路径。本类不申请音频焦点（见 [AudioFocusController]），
@@ -180,6 +181,9 @@ class AudioPlayer(
     /** 上一次放空的时刻（[System.nanoTime]）：只有短时间接连放空才加厚，孤立的放空多半是用户暂停。 */
     private var lastStarveAtNanos = 0L
 
+    /** 最近一次放空、开始重新攒数据的时刻（[System.nanoTime]）；没放空过、或已经重新出声时为 0（见 [checkResumeAfterStall]）。 */
+    private var starvedAtNanos = 0L
+
     /** 最近一次算出的延迟拆分（播放线程约每 250ms 更新一次）；还没开始放时为 null。 */
     @Volatile
     var latency: AudioLatency? = null
@@ -274,6 +278,7 @@ class AudioPlayer(
                     // 正在放时把解码器里晚出来的帧也写进去；放空暂停期间不取，免得提前把音轨拉起来。
                     if (playing) decoder?.let { drainQuietly(it, 0L) }
                     checkStarved()
+                    checkResumeAfterStall()
                 } else {
                     when (format.encoding) {
                         Encoding.PCM_16 -> writePcm(chunk.data, 0, chunk.data.size)
@@ -317,6 +322,7 @@ class AudioPlayer(
         playing = false
         lastHead = -1L
         headStuckSinceNanos = 0L
+        starvedAtNanos = 0L
         latency = null
         applyVolume(true)
         emit(
@@ -373,6 +379,7 @@ class AudioPlayer(
         if (!playing) {
             t.play()
             playing = true
+            starvedAtNanos = 0L
             val buffered = (queue.bufferedFrames + length / trackFrameBytes) * 1000 / trackRate
             if (!started) {
                 started = true
@@ -448,9 +455,37 @@ class AudioPlayer(
         playing = false
         lastHead = -1L
         headStuckSinceNanos = 0L
+        starvedAtNanos = System.nanoTime()
         queue.onStarved()
         emit(Event.Starved(queue.starvations))
         growAfterStarve()
+    }
+
+    /**
+     * 攒数据期间（放空之后还没重新出声）看看能不能提前起播。
+     *
+     * 放空之后重新攒满起播门槛（730ms 起）要多等大半秒到两秒，这段时间全是静音：12-22 实车日志里手机停供
+     * 4.6 秒后恢复，我们又多等了 0.9 秒；手机只断了 0.7 秒、之后又时断时续的那次，多等了 2.4 秒。
+     * 所以放空之后不等攒满门槛，攒够 [STALL_RESUME_MIN_MILLIS] 就接着放——数据已经又压过来了，
+     * 起播之后队列自己会长回削峰目标。
+     *
+     * 接连放空时这个门槛跟着自适应加厚一起涨（[grownMillis]），免得供数一直跟不上时反复「起播即断」。
+     */
+    private fun checkResumeAfterStall() {
+        if (playing || starvedAtNanos == 0L) return
+        val buffered = queue.bufferedFrames
+        val early = minOf(
+            queue.startFrames,
+            AudioTuning.framesFor(format.sampleRate, STALL_RESUME_MIN_MILLIS + grownMillis),
+        )
+        if (buffered < early) return
+        DiagLog.i(
+            TAG,
+            "[$usage] 放空 ${(System.nanoTime() - starvedAtNanos) / 1_000_000}ms 后攒到 " +
+                "${AudioTuning.millisFor(format.sampleRate, buffered)}ms 就提前起播，" +
+                "不等攒满 ${AudioTuning.millisFor(format.sampleRate, queue.startFrames.toLong())}ms",
+        )
+        queue.resumeNow()
     }
 
     /**
@@ -640,6 +675,7 @@ class AudioPlayer(
     }
 
     private companion object {
+        const val TAG = "OpenHC-AudioPlayer"
         const val POLL_MILLIS = 10L
         const val LATENCY_REFRESH_NANOS = 250_000_000L
 
@@ -658,6 +694,9 @@ class AudioPlayer(
 
         /** 两次放空隔多久之内算「接连放空」（供数成段断），才加厚；更久的多半是用户暂停播放。 */
         const val STARVE_CLUSTER_NANOS = 15_000_000_000L
+
+        /** 放空之后攒够这么多毫秒就提前起播（见 [checkResumeAfterStall]），接连放空时跟着自适应加厚一起涨。 */
+        const val STALL_RESUME_MIN_MILLIS = 150
 
         /** 送进一帧后等它解出来的上限。 */
         const val OUTPUT_WAIT_US = 5_000L

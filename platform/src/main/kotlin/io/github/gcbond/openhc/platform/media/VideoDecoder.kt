@@ -72,6 +72,9 @@ import kotlin.math.abs
  * - SPS 里的尺寸、profile 等变了：在这个关键帧上当场换新解码器，不丢帧。
  * - Surface 没了（切后台、视图销毁）：默认把输出切到一个看不见的占位 Surface（setOutputSurface），解码不停、
  *   参考帧不断，Surface 回来时切回去并重放；切不过去才释放解码器、等关键帧。
+ *   安卓 4.1～4.2 建不出占位 Surface（ImageReader 是 API 19 才有）：这时**停靠**——解码器释放，缓存留着继续收帧
+ *   （记为已送、不送进解码器），Surface 回来时建解码器、从缓存段首重放，同样不用等手机的下一个关键帧
+ *   （实车 4.2.2 上手机 60 帧一个关键帧，等关键帧要黑屏 3～5 秒）。缓存超过上限丢过历史时照旧等关键帧。
  *
  * 释放解码器一律 stop + release，异常都接住；[close] 之后不再持有任何 MediaCodec。
  *
@@ -255,6 +258,13 @@ class VideoDecoder @JvmOverloads constructor(
     /** 视图 Surface 每换一次加一：排着的重放据此判断还算不算数。 */
     private var surfaceGeneration = 0
     private var placeholder: ImageReader? = null
+
+    /**
+     * 停靠：视图 Surface 没了、又没有占位 Surface 可切（安卓 4.1～4.2 建不出 ImageReader），解码器已经释放，
+     * 但缓存留着继续收帧（记为已送、不送进解码器）；Surface 回来时从缓存段首重放，不用等手机的下一个关键帧。
+     */
+    private var parked = false
+
     private var waitNotified = false
     private var maxInputSize = 0
     private var hintFps = 0
@@ -436,8 +446,16 @@ class VideoDecoder @JvmOverloads constructor(
             handler.post(pacerReset)
             val c = codec
             if (c == null) {
-                // 解码器已经释放（切后台时没有占位 Surface）：只能等手机的下一个关键帧，这里通知界面层一声。
-                if (target != null && waitingForSync) notifyListener { onSurfaceBackWhileWaiting() }
+                if (target != null) {
+                    if (parked) {
+                        // 停靠中（切后台时没有占位 Surface 可切）：解码线程上建解码器、从缓存重放（见 resumeFromParkLocked）。
+                        val generation = surfaceGeneration
+                        handler.post { lock.withLock { resumeFromParkLocked(generation) } }
+                    } else if (waitingForSync) {
+                        // 解码器已经释放、缓存也接不上：只能等手机的下一个关键帧，这里通知界面层一声。
+                        notifyListener { onSurfaceBackWhileWaiting() }
+                    }
+                }
                 return
             }
             if (target != null) {
@@ -463,7 +481,7 @@ class VideoDecoder @JvmOverloads constructor(
                     }
                 }
             }
-            teardownLocked(ResyncReason.SURFACE_LOST)
+            parkLocked()
         }
     }
 
@@ -663,6 +681,7 @@ class VideoDecoder @JvmOverloads constructor(
         }
         // 只有 SEI、AUD 之类的帧不送进解码器。
         if (scan.sliceCount == 0 && !scan.isParameterSetsOnly) return false
+        if (parked) return feedParkedLocked(data, offset, length, streamPtsUs, afterGap)
 
         val current = codec
         val known = codecSps
@@ -1195,11 +1214,91 @@ class VideoDecoder @JvmOverloads constructor(
 
     /** 释放当前解码器（没有就什么都不做），缓存作废，之后丢帧等关键帧；[reason] 为 null 时不通知。 */
     private fun teardownLocked(reason: ResyncReason?) {
+        parked = false
         val released = releaseCodecLocked()
         if (released != null) DiagLog.i(TAG, "解码器已释放" + (reason?.let { "（$it）" } ?: ""))
         val lost = cache.clear()
         if (lost > 0) stats.onDropped(lost)
         requireSyncLocked(reason)
+    }
+
+    /**
+     * 视图 Surface 没了、又没有占位 Surface 可切：释放解码器，缓存留着继续收帧（见 [parked]）。
+     * 切后台再回来是车机上最常见的黑屏来源——解码器和缓存都放掉的话，Surface 回来时只能等手机的下一个关键帧
+     * （手机 60 帧一个关键帧，最长要等 5 秒）。留着缓存就能从最近的关键帧重放。
+     */
+    private fun parkLocked() {
+        val released = releaseCodecLocked()
+        // 排在缓存里还没送进解码器的帧作废（解码器已经没了）。
+        val lost = cache.markAllDelivered()
+        if (lost > 0) stats.onDropped(lost)
+        parked = true
+        requireSyncLocked(ResyncReason.SURFACE_LOST)
+        if (released != null) {
+            DiagLog.i(TAG, "解码器已释放（SURFACE_LOST），缓存留着继续收帧：Surface 回来时从最近的关键帧重放")
+        }
+    }
+
+    /** 停靠期间（见 [parked]）：帧只进缓存、记为已送，不送进解码器。码流断过档、或者缓存已经接不上时照旧等关键帧。 */
+    private fun feedParkedLocked(data: ByteArray, offset: Int, length: Int, streamPtsUs: Long, afterGap: Boolean): Boolean {
+        if (!scan.isSyncPoint && (afterGap || !cache.active || !cache.historyComplete)) return drop(null)
+        val nowMs = now()
+        if (scan.isSyncPoint) startChainLocked(nowMs)
+        return when (cache.append(data, offset, length, scan.isParameterSetsOnly, nowMs, streamPtsUs, delivered = true)) {
+            FrameCache.APPENDED -> true
+            FrameCache.APPENDED_HISTORY_DROPPED -> {
+                DiagLog.i(
+                    TAG,
+                    "缓存超过上限（${options.cacheMaxFrames} 帧 / ${options.cacheMaxBytes / 1024} KiB）：" +
+                        "Surface 回来时不能重放，只能等手机的关键帧",
+                )
+                true
+            }
+            else -> drop(null)
+        }
+    }
+
+    /**
+     * 解码线程：停靠中 Surface 回来了——建解码器、从缓存段首重放（只上屏最后一帧），不用等手机的下一个关键帧。
+     * 缓存接不上（超过上限丢过历史、或者还没等到过关键帧）时回到等关键帧，并通知界面层。
+     */
+    private fun resumeFromParkLocked(generation: Int) {
+        // Surface 又没了（代数变了）：继续停靠。
+        if (closed || !parked || generation != surfaceGeneration) return
+        val sps = params.sps
+        if (sps == null || !params.isComplete || !cache.active || !cache.historyComplete) {
+            DiagLog.i(TAG, "Surface 回来了，缓存里却没有能重放的一整段，照旧等手机的关键帧")
+            parked = false
+            val lost = cache.clear()
+            if (lost > 0) stats.onDropped(lost)
+            if (waitingForSync) notifyListener { onSurfaceBackWhileWaiting() }
+            return
+        }
+        parked = false
+        if (!configureLocked(sps)) {
+            val lost = cache.clear()
+            if (lost > 0) stats.onDropped(lost)
+            return
+        }
+        waitingForSync = false
+        presenter.drop()
+        forgetHeld()
+        handler.removeCallbacks(holdTimeout)
+        val frames = cache.rewind(now())
+        replayStartedMs = now()
+        replayFrames = frames
+        DiagLog.i(TAG, "Surface 回来了：从缓存里最近的关键帧起重放 $frames 帧（只上屏最后一帧），不用等手机的关键帧")
+        // 手机要是从这时起一直不送帧（画面停在重放出来的那一帧），过一会儿回到等关键帧，界面层好补发 PLAY。
+        val shownMark = freshFramesShown
+        handler.postDelayed({ lock.withLock { onParkResumeSilentLocked(generation, shownMark) } }, PARK_FRESH_CHECK_MS)
+    }
+
+    /** 解码线程：从停靠恢复、手机却一直没送新帧：回到等关键帧，并通知界面层（它可以补发 PLAY）。 */
+    private fun onParkResumeSilentLocked(generation: Int, shownMark: Long) {
+        if (closed || generation != surfaceGeneration || freshFramesShown != shownMark) return
+        DiagLog.i(TAG, "从缓存重放完 ${PARK_FRESH_CHECK_MS}ms 手机还是没送新帧：回到等关键帧")
+        requireSyncLocked(ResyncReason.SURFACE_LOST)
+        notifyListener { onSurfaceBackWhileWaiting() }
     }
 
     /** 只释放解码器本身（没有就什么都不做），缓存不动。返回释放掉的解码器。 */
@@ -1581,6 +1680,9 @@ class VideoDecoder @JvmOverloads constructor(
 
         /** 每个新解码器头几帧打一行「到达后等了多久才送进去」。 */
         const val LOG_FIRST_FEEDS = 3
+
+        /** 从停靠恢复（缓存重放完）后这么久手机还没送新帧，就回到等关键帧，好让界面层补发 PLAY。 */
+        const val PARK_FRESH_CHECK_MS = 3_000L
 
         /** 这么久（1 秒）没有帧要显示，就不再要刷新回调；下一帧来了再要。 */
         const val VSYNC_IDLE_NS = 1_000_000_000L

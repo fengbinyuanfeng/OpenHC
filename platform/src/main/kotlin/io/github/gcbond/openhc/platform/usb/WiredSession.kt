@@ -408,6 +408,8 @@ class WiredSession(
         permissionStage = stage
         permissionRetries = 0
         val token = phaseToken
+        // 先试一次静默授权：系统肯放行的话这次就不用弹框，而且下次插线连「用哪个应用打开」都不问。
+        log("试静默授权（$stage）：${UsbSilentGrant.tryApply(app, device)}")
         val graceUntil = SystemClock.uptimeMillis() + config.timeouts.permissionGraceMs
         val check = object : Runnable {
             override fun run() {

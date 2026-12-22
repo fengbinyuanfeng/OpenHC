@@ -95,6 +95,27 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_SOUND_OFF_HINT_SHOWN, false)
         set(value) = prefs.edit { putBoolean(KEY_SOUND_OFF_HINT_SHOWN, value) }
 
+    /**
+     * 「使用外置蓝牙」：车机系统蓝牙被厂商锁死、应用层开不了 RFCOMM 时，插一个 USB 蓝牙接收器，
+     * 由 OpenHC 自己驱动它当蓝牙主机。开着时蓝牙监听和二维码里的地址都走这颗 dongle；
+     * 关着时完全走系统蓝牙，和原厂行为一致。
+     */
+    var externalBluetooth: Boolean
+        get() = prefs.getBoolean(KEY_EXTERNAL_BLUETOOTH, false)
+        set(value) = prefs.edit { putBoolean(KEY_EXTERNAL_BLUETOOTH, value) }
+
+    /** 外置接收器报给手机的名字（手机蓝牙列表里显示的那一条）；空表示用默认名。 */
+    var usbBluetoothName: String
+        get() = prefs.getString(KEY_USB_BT_NAME, null)?.trim().orEmpty()
+        set(value) = prefs.edit {
+            if (value.isBlank()) remove(KEY_USB_BT_NAME) else putString(KEY_USB_BT_NAME, value.trim())
+        }
+
+    /** 外置接收器开着「可被发现」：手机能在蓝牙列表里搜到它，手动配对要靠这个。 */
+    var usbBluetoothDiscoverable: Boolean
+        get() = prefs.getBoolean(KEY_USB_BT_DISCOVERABLE, true)
+        set(value) = prefs.edit { putBoolean(KEY_USB_BT_DISCOVERABLE, value) }
+
     /** 安卓 13 起的通知权限问过一次了（拒绝了也不再追问）。 */
     var notificationPermissionAsked: Boolean
         get() = prefs.getBoolean(KEY_NOTIFICATION_ASKED, false)
@@ -150,6 +171,9 @@ class AppSettings(context: Context) {
         const val KEY_USB_ATTACH_ACCEPTED = "usb_attach_accepted"
         const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
         const val KEY_FULL_SCREEN = "full_screen"
+        const val KEY_EXTERNAL_BLUETOOTH = "external_bluetooth"
+        const val KEY_USB_BT_NAME = "usb_bluetooth_name"
+        const val KEY_USB_BT_DISCOVERABLE = "usb_bluetooth_discoverable"
         const val KEY_DARK_THEME = "dark_theme"
         const val KEY_THEME_AUTO = "theme_auto"
         const val KEY_SOUND_OFF_HINT_SHOWN = "sound_off_hint_shown"

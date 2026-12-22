@@ -84,6 +84,16 @@ sealed class WirelessNotice {
         override fun toString() = "BluetoothAddressMissing"
     }
 
+    /** 外置蓝牙开着，但 USB dongle 还没就绪：暂态，地址会自动来自 dongle，不用车主填。 */
+    object ExternalBluetoothStarting : WirelessNotice() {
+        override fun toString() = "ExternalBluetoothStarting"
+    }
+
+    /** 外置蓝牙的 dongle 起不来（没插、被系统蓝牙占着、没授权）：带一句人话原因，界面上直接告诉车主怎么办。 */
+    data class ExternalBluetoothFailed(val reason: String) : WirelessNotice() {
+        override fun toString() = "ExternalBluetoothFailed($reason)"
+    }
+
     object BluetoothUnsupported : WirelessNotice() {
         override fun toString() = "BluetoothUnsupported"
     }
@@ -150,6 +160,9 @@ sealed class WirelessSignal {
 
     /** 开始不了（条件不满足），回到空闲。 */
     data class Blocked(val notice: WirelessNotice) : WirelessSignal()
+
+    /** 清掉过期的提示（外置蓝牙后来就绪了：「去填蓝牙地址」在外置模式下不该继续摆着）。 */
+    object NoticeCleared : WirelessSignal()
 
     object StopRequested : WirelessSignal()
 
@@ -238,6 +251,8 @@ object WirelessReducer {
         )
 
         is WirelessSignal.Blocked -> WirelessUiState(notice = signal.notice, attempt = state.attempt, autoHold = state.autoHold)
+
+        WirelessSignal.NoticeCleared -> state.copy(notice = null)
 
         WirelessSignal.StopRequested -> if (state.phase == WirelessPhase.IDLE) state else stopping(state)
 
