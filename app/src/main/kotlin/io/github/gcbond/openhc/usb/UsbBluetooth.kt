@@ -310,6 +310,11 @@ object UsbBluetooth {
         status = STATUS_NO_DONGLE
     }
 
+    /** 自启检查发现还没拿到 USB 权限时更新状态说明（不动正在跑或正在初始化的栈）。 */
+    fun markWaitingPermission() {
+        if (!isReady() && !busy) status = STATUS_NEED_PERMISSION
+    }
+
     /**
      * 切换「使用外置蓝牙」开关时清掉旧通道保存的连接信息。
      *

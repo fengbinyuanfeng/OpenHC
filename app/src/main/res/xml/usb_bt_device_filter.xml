@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    外置 USB 蓝牙接收器的设备过滤器（十进制写法，老安卓不一定认十六进制）。
+
+    安卓 4.2 只有应用 Manifest 的 USB 设备过滤器匹配这台接收器时，系统 UsbSettingsManager 才会在开机枚举或插入时
+    查已保存的「默认应用」并直接静默授予 USB 权限（否则查都不查，每次 requestPermission 都弹框）。
+    CSR8510 A10：VID 0x0A12 = 2578，PID 0x0001 = 1。同时按标准 HCI 接口类（0xE0/0x01/0x01 = 224/1/1）兜底其它品牌。
+-->
+<resources>
+    <usb-device vendor-id="2578" product-id="1" />
+    <usb-device class="224" subclass="1" protocol="1" />
+</resources>

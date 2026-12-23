@@ -275,7 +275,18 @@ android {
         //      停送自救除重发 SETUP 外，再给手机发一次「暂时失去媒体焦点 → 800ms 后拿回焦点」，促使手机把音频切回 HiCar。
         //   4) 无线执行器异常日志原来只写 logcat（AppLog），导出的诊断文件里看不到根因：改走 DiagLog 落盘，
         //      执行器意外结束时把完整堆栈用 DiagnosticLog.appendAlways 写进诊断文件。
-        versionCode = 366
+        // 367：修「车机加电后外置蓝牙没加载，要退出重进勾默认+确认才加载」。
+        //   AOSP 4.2.2 源码核对结论：requestPermission 从不查「默认应用」表（没临时权限必弹框，在 Application.onCreate
+        //   后台弹会被拉起的主界面盖住）；只有 deviceAttached 在 Manifest USB 过滤器匹配且组件启用时，才按已保存的
+        //   默认包名静默授权并拉起界面。此前 usb_device_filter.xml 只列了华为/荣耀手机 VID/PID，不含 CSR8510，所以勾过
+        //   默认也不生效，重启后临时权限又被系统清掉。grantDevicePermission/setDevicePackage 后台反射要 MANAGE_USB
+        //   （签名权限，v364 实测 SecurityException），不能走后台硬写。
+        //   改动：新增独立别名 UsbBtAttachAlias + usb_bt_device_filter.xml（CSR8510 2578:1 及标准 HCI 接口类 224/1/1），
+        //   不受手机「插线时不再弹窗」开关启停影响；MainActivity 识别出拉起的是 dongle 时只起外置蓝牙、不触发有线插线流程；
+        //   ExternalBluetoothBootstrap 改为带前台可见性跟踪与冷却的定时复查：有权限即后台 autoStart，没权限也先复查等系统
+        //   默认授权落地，只在界面可见且未点过取消时补弹一次授权框，取消后本次前台不再弹。注意升级安装时系统
+        //   handlePackageUpdate 会因新增过滤器清一次旧默认记录，装后第一次确认并勾默认，之后加电全自动。
+        versionCode = 367
         versionName = "0.3.8-android4"
         // 方法数超过 64K，安卓 4.x 要用 MultiDex 分包（5.0 起系统自带）。
         multiDexEnabled = true

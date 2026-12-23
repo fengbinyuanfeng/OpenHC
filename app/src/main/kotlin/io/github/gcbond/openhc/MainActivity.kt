@@ -1033,6 +1033,18 @@ class MainActivity : Activity() {
         if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
         // 任务最初是插线拉起的话，从「最近任务」重开时系统会把那次的 Intent 再给一遍，那不是插线。
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val usbDevice = try {
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE) as? android.hardware.usb.UsbDevice
+        } catch (t: Throwable) {
+            null
+        }
+        if (usbDevice != null && io.github.gcbond.openhc.platform.usbbt.UsbBtDongles.inspect(usbDevice) != null) {
+            // 外置蓝牙接收器（经 UsbBtAttachAlias 被系统按「默认应用」拉起）：系统已静默授予 USB 权限，
+            // 这里只把协议栈拉起来，不能当成手机插线去触发有线会话或改手机过滤器的标记。
+            DiagLog.i(TAG, "外置蓝牙接收器拉起（默认应用通道），后台加载协议栈")
+            io.github.gcbond.openhc.usb.ExternalBluetoothBootstrap.onSystemAttach(applicationContext)
+            return
+        }
         // 被「设备接入」拉起，说明用户在系统框里同意过用本应用打开手机：之后有线会话先等系统自动授权。
         settings.usbAttachAccepted = true
         DiagLog.i(TAG, "插线拉起")

@@ -2,6 +2,44 @@
 
 ## 未发布
 
+### 外置蓝牙加电自加载与后台默认授权修复（versionCode 367）
+
+车主反馈：车机加电、APP 自动启动后外置蓝牙没有加载好，要退出 APP 重新进来、在 USB 授权框里勾上
+「默认情况下用于该 USB 设备」再点确认才加载成功。
+
+对照 AOSP 安卓 4.2.2（API 17）源码（`UsbSettingsManager` / `UsbPermissionActivity` / `UsbConfirmActivity` / `UsbHostManager`）
+查到两个叠加原因：
+
+- **系统「默认应用」只在设备接入路径生效，且要求 Manifest 设备过滤器匹配**：4.2.2 的 `UsbManager.requestPermission`
+  不查已保存的默认包名，只要本次插入没有临时权限就弹框；而 `UsbSettingsManager.deviceAttached` 只有在应用的
+  `USB_DEVICE_ATTACHED` Manifest 过滤器匹配接收器、且组件处于启用状态时，才拿保存的默认包名去静默授权并拉起界面。
+  原来的 `usb_device_filter.xml` 只列了华为/荣耀手机的 VID/PID，不含 CSR8510——所以就算勾过「默认用于该设备」，
+  加电时系统也在第 0 步因为「没有匹配的应用」直接返回，从不静默授权（安卓对 USB 临时权限在设备移除/重启后本来就会清除）。
+- **应用启动时在后台弹授权框会被主界面盖住**：`ExternalBluetoothBootstrap` 在 `Application.onCreate` 里发现没权限就直接
+  `requestPermission`，紧接着开机自启逻辑把 `MainActivity` 带到前台，系统授权框被压在后面，表现就像「启动后根本没加载」。
+  而退出重进后由设置页在前台点「启用」时，弹框正常显示在前台，勾默认 + 确认后自然就能加载。
+
+**为什么不能纯后台代码直接写「默认允许」**：`grantDevicePermission` 和 `setDevicePackage`（往 `usb_device_manager.xml`
+写默认应用）在 4.2.2 都要签名级权限 `MANAGE_USB`（本版已核对 `UsbService.java` 的 `enforceCallingOrSelfPermission`，
+v364 实车反射也实测被 `SecurityException` 拒绝）。所以走系统自己的「默认应用」机制来实现后台免点授权。
+
+改动内容：
+
+- 新增独立的接收器拉起别名 `.UsbBtAttachAlias`（常启用，不随手机「插线时不再弹窗」开关启停）和
+  `res/xml/usb_bt_device_filter.xml`：包含 CSR8510（`2578:1`）和标准蓝牙接口类 `224/1/1`。
+  系统记住默认应用后，加电枚举到接收器就会**在后台直接授予 USB 权限**，不需要弹框。
+- `MainActivity.handleUsbAttach` 区分拉起自己的 USB 设备：是外置蓝牙接收器时只加载外置蓝牙协议栈，不再误当成手机插线
+  （不会触发有线会话，也不改手机「插线时不再弹窗」的标记）。
+- `ExternalBluetoothBootstrap` 重做自启流程：
+  - 进程启动和每次界面进入前台都会触发检查，并每 4 秒定时补查直到协议栈跑起来（覆盖车机加电时 dongle 比应用晚几秒枚举的情况）；
+  - 有 USB 权限就自动后台起栈（带冷却，失败后不会每几秒把接收器反复 Reset）；
+  - 没权限时先多复查几轮、给系统静默授权留出落地时间；只在**界面已经可见**时才补弹一次授权框（不再在 Application 后台盲弹），
+    用户点过「取消」后本次前台不再反复弹；全程把关键节点写进诊断日志文件，方便实车核对。
+
+**装后注意（只需一次）**：安卓 4.2.2 在应用更新、USB 过滤器发生变化时，会把匹配的新过滤器对应的旧「默认应用」记录清掉一次。
+所以装上 v367 后的**第一次**如果弹出 USB 授权/确认框，请勾上「默认情况下用于该 USB 设备」再点确定；这次保存后过滤器不再变，
+之后每次车机加电都会在后台自动授权并加载外置蓝牙，不用再退出重进、也不用再勾选。
+
 ### 外置蓝牙无线实车投屏打通 + 挂断微信电话闪退修复（versionCode 366）
 
 v365 实车日志确认：**外置 CSR8510 A10（用户态协议栈）已经在 MX9A0 车机上完成扫码配对、蓝牙握手加密、热点协商和

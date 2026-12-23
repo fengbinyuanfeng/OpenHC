@@ -145,6 +145,24 @@
                 android:resource="@xml/usb_device_filter" />
         </activity-alias>
 
+        <!--
+            外置 USB 蓝牙接收器的「默认应用」入口（独立别名，不受手机「插线时不再弹窗」开关影响）。
+            安卓 4.2.2 的 UsbSettingsManager 只在设备接入广播路径按 Manifest 过滤器匹配已保存的默认包名并静默授权；
+            加电开机枚举已插着的接收器也走这条路径。授权后拉起 MainActivity，由它识别出是 dongle 后只加载外置蓝牙。
+        -->
+        <activity-alias
+            android:name=".UsbBtAttachAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_bt_device_filter" />
+        </activity-alias>
+
         <!-- 开机自动打开（设置里的开关启停它，默认停用）：开机广播只有系统能发。 -->
         <receiver
             android:name=".startup.BootStartReceiver"
